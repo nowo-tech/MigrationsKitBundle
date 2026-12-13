@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.9.1](#to-291)
 - [To 2.9.0](#to-290)
   - [The key-collation gate now checks the own default of the tables too (new failure possible)](#the-key-collation-gate-now-checks-the-own-default-of-the-tables-too-new-failure-possible)
   - [Generated migrations now carry the host's default table options (fixed in 2.9)](#generated-migrations-now-carry-the-hosts-default-table-options-fixed-in-29)
@@ -50,6 +51,14 @@
 - [Upgrading to 1.0.0](#upgrading-to-100)
 
 ## Unreleased
+
+## To 2.9.1
+
+From **2.9.0**:
+
+```bash
+composer update nowo-tech/migrations-kit-bundle
+```
 
 ## To 2.9.0
 
