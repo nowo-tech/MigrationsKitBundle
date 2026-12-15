@@ -5,6 +5,7 @@ The bundle is configured under the root key `nowo_migrations_kit`. **`connection
 ## Table of contents
 
 - [Options](#options)
+- [Runtime settings (REQ-RUNTIME-004)](#runtime-settings-req-runtime-004)
 - [Example](#example)
 - [Collation check](#collation-check)
 - [Identity / access-key check](#identity--access-key-check)
@@ -27,6 +28,22 @@ The bundle is configured under the root key `nowo_migrations_kit`. **`connection
 | `key_collation_check.ignore_columns` | `map<string, string>` | `{}` | (2.5) `table.column` (or `fnmatch()` pattern) => why the host deliberately put that declared identity column on another collation. The reason is mandatory and the column stays visible in the report as `ignored`. |
 | `monotonic_versions.paths` | `list<string>` | `['migrations']` | (2.4) Migrations directories checked by `nowo:migrations:check-versions`, relative to `%kernel.project_dir%`. `--path` overrides it. |
 | `monotonic_versions.base` | `string\|null` | `null` | (2.4) Git ref compared with; `null` = the latest tag reachable from `HEAD`. `--base` overrides it. |
+
+## Runtime settings (REQ-RUNTIME-004)
+
+Runtime settings: none DB-capable; all env-only because every option configures a console CI gate
+(`nowo:migrations:check-collations`, `check-key-collations`, `check-versions`) or the connection a schema helper uses when it
+is taken from the container. None of them is read by a web request, so a value stored in the database could not change
+behaviour at runtime, and a CI gate must not depend on a database row it is checking (a gate whose threshold lives in
+the database it audits could be loosened by the data under test). The bundle therefore ships no settings port, reads no
+`nowo-tech/runtime-setting-contract` source and owns no secret or outbound URL.
+
+| Key | Type | Default | Class | DB-capable | Why |
+|-----|------|---------|-------|------------|-----|
+| `connection` | string | `default` | bootstrap | no | Chooses which DBAL service is wired at container build |
+| `collation_check.*` | mixed | see Options | CI gate | no | Console gate, security-relevant threshold (REQ-SEC-006) |
+| `key_collation_check.*` | mixed | see Options | CI gate | no | Console gate, security control |
+| `monotonic_versions.*` | mixed | see Options | CI gate | no | Console gate, reads the git history of the checkout |
 
 ## Example
 
