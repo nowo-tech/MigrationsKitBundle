@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Documentation
+
+- **Runtime settings (REQ-RUNTIME-004).** `docs/CONFIGURATION.md` documents that no option is DB-capable: every option configures a console CI gate or a container-time connection, so all are env-only. Documentation only; no code, no behaviour change.
+
 ## [2.9.1] - 2026-12-13
 
 ### Changed
