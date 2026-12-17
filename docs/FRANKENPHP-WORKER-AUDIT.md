@@ -20,6 +20,7 @@
 - [Why HTTP worker impact is minimal](#why-http-worker-impact-is-minimal)
 - [Summary](#summary)
 - [Services / classes reviewed](#services--classes-reviewed)
+- [Kept-alive kernel test](#kept-alive-kernel-test)
 - [Findings](#findings)
   - [W-01 — `connection` option has no effect with the shipped service config (Info)](#w-01--connection-option-has-no-effect-with-the-shipped-service-config-info)
 - [Usage recommendations in worker mode](#usage-recommendations-in-worker-mode)
