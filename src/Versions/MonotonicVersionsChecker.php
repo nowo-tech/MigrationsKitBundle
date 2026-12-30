@@ -102,18 +102,23 @@ final readonly class MonotonicVersionsChecker
      * @param string|null $base null = the configured base, else the latest tag
      *
      * @throws RuntimeException when git cannot read the repository or the base ref, or a directory cannot be compared
-     *                          (unreadable, outside the repository, or missing although the base has migrations in it)
+     *                          (unreadable, outside the repository, or missing although the base has migrations in it), or
+     *                          there is no directory to check
      *
      * @return list<MonotonicVersionsReport> empty when there is no base (no tag yet)
      */
     public function check(?array $paths = null, ?string $base = null): array
     {
+        $paths ??= $this->paths;
+        if ($paths === []) {
+            throw new RuntimeException('There is no migrations directory to check: the list of paths is empty (--path, nowo_migrations_kit.monotonic_versions.paths or the PHPUnit helper).');
+        }
         $ref = $base ?? $this->base ?? $this->files->latestTag();
         if ($ref === null) {
             return [];
         }
         $reports = [];
-        foreach ($paths ?? $this->paths as $path) {
+        foreach ($paths as $path) {
             $before = $this->files->atRef($ref, $path);
             $now    = $this->files->current($path);
             if ($before !== [] && !is_dir($this->files->absolute($path))) {

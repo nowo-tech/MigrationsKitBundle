@@ -6,6 +6,10 @@ namespace Nowo\MigrationsKitBundle\Versions;
 
 use RuntimeException;
 
+use function array_diff_key;
+use function array_filter;
+use function array_map;
+use function array_pop;
 use function array_unique;
 use function array_values;
 use function basename;
@@ -14,13 +18,16 @@ use function explode;
 use function fclose;
 use function file_exists;
 use function file_get_contents;
+use function getenv;
+use function implode;
+use function in_array;
 use function is_dir;
 use function is_executable;
 use function is_file;
 use function is_link;
 use function is_resource;
+use function is_string;
 use function preg_match;
-use function preg_replace;
 use function proc_close;
 use function proc_open;
 use function realpath;
@@ -28,9 +35,9 @@ use function rtrim;
 use function scandir;
 use function sort;
 use function sprintf;
-use function str_contains;
 use function str_replace;
 use function str_starts_with;
+use function strcmp;
 use function stream_get_contents;
 use function strlen;
 use function substr;
@@ -65,6 +72,7 @@ readonly class GitMigrationFiles
      */
     public function latestTag(): ?string
     {
+        $this->assertSameRepositoryAsTheProject();
         [$code, $out, $describeError] = $this->git(['describe', '--tags', '--abbrev=0']);
         if ($code === 0) {
             return trim($out);
@@ -110,12 +118,12 @@ readonly class GitMigrationFiles
 
             return $this->versions($files);
         }
-        if (is_link($dir)) {
-            throw new RuntimeException(sprintf('Cannot read the migrations directory "%s": it is a symbolic link that does not lead to a readable directory.', $dir));
-        }
-        // PHP also says "no such directory" when a parent directory cannot be entered.
-        $parent = dirname($dir);
-        while (!file_exists($parent) && dirname($parent) !== $parent) {
+        // PHP also says "no such directory" for a broken link on the way, and when a parent cannot be entered.
+        $parent = $dir;
+        while ((!file_exists($parent) || $parent === $dir) && dirname($parent) !== $parent) {
+            if (is_link($parent)) {
+                throw new RuntimeException(sprintf('Cannot read the migrations directory "%s": "%s" is a symbolic link that does not lead to a readable directory.', $dir, $parent));
+            }
             $parent = dirname($parent);
         }
         if (is_dir($parent) && !is_executable($parent)) {
@@ -128,8 +136,9 @@ readonly class GitMigrationFiles
     /**
      * Migration versions of a directory at a ref (top level of the directory only, like Doctrine's finder).
      *
-     * A path that goes through a symbolic link is read both where it leads now and where it is written: the ref may
-     * have either one.
+     * A path that goes through a symbolic link is read where it leads now and everywhere it is written, because the ref
+     * may have had the directory in any of them. A version that the ref had only in some of them is left out when it
+     * sorts before the newest one of a place where it is written: for this path it is new, and out of order.
      *
      * @throws RuntimeException when git fails (not a repository, unknown ref) or the directory is outside the repository
      *
@@ -137,23 +146,28 @@ readonly class GitMigrationFiles
      */
     public function atRef(string $ref, string $path): array
     {
+        $this->assertSameRepositoryAsTheProject();
         [$code, , $error] = $this->git(['rev-parse', '--verify', '--quiet', $ref . '^{commit}']);
         if ($code !== 0) {
             throw new RuntimeException(sprintf('Unknown git ref "%s"%s.%s', $ref, trim($error) !== '' ? ': ' . trim($error) : '', $this->brokenLinkHint()));
         }
-        $names = [];
-        foreach ($this->pathsInRepository($path) as $directory) {
-            // -z: without it git quotes and escapes the names that are not plain ASCII.
-            [$code, $out, $error] = $this->git(['ls-tree', '-z', '--name-only', '--full-tree', $ref, ...($directory === '' ? [] : [$directory . '/'])]);
-            if ($code !== 0) {
-                throw new RuntimeException(sprintf('git ls-tree failed for "%s" at "%s": %s', $path, $ref, trim($error)));
-            }
-            foreach (explode("\0", $out) as $name) {
-                $names[] = basename($name);
+        $before  = [];
+        $written = [];
+        foreach ($this->pathsInRepository($path) as $k => $directory) {
+            $versions = $this->versionsAt($ref, $directory, $path);
+            $before   = [...$before, ...$versions];
+            if ($k > 0) {
+                $written[] = $versions;
             }
         }
+        foreach ($written as $versions) {
+            $newest = MigrationVersions::max($versions);
+            $before = array_filter($before, static fn (string $version): bool => $newest === null || strcmp($version, $newest) >= 0 || in_array($version, $versions, true));
+        }
+        $before = array_values(array_unique($before));
+        sort($before);
 
-        return $this->versions(array_values(array_unique($names)));
+        return $before;
     }
 
     /**
@@ -184,8 +198,26 @@ readonly class GitMigrationFiles
     }
 
     /**
-     * Paths of a directory from the root of the repository: where it really is, and where it is written when a symbolic
-     * link makes that a different place.
+     * @param string $directory path from the root of the repository
+     * @param string $path the same directory as it was given, for the message
+     *
+     * @return list<string>
+     */
+    private function versionsAt(string $ref, string $directory, string $path): array
+    {
+        // -z: without it git quotes and escapes the names that are not plain ASCII. --literal-pathspecs and `--`: a name
+        // may start with `:` or `-`.
+        [$code, $out, $error] = $this->git(['--literal-pathspecs', 'ls-tree', '-z', '--name-only', '--full-tree', $ref, '--', ...($directory === '' ? [] : [$directory . '/'])]);
+        if ($code !== 0) {
+            throw new RuntimeException(sprintf('git ls-tree failed for "%s" at "%s": %s', $path, $ref, trim($error)));
+        }
+
+        return $this->versions(array_map(basename(...), explode("\0", $out)));
+    }
+
+    /**
+     * Paths of a directory from the root of the repository: first where it really is, then every other way to write it
+     * when only a first part of the path is resolved (`..` in the rest is resolved in the text, like git does).
      *
      * @throws RuntimeException when the directory is outside the repository
      *
@@ -193,23 +225,30 @@ readonly class GitMigrationFiles
      */
     private function pathsInRepository(string $path): array
     {
+        // In a repository without working tree git fails; an old git (2.18) answers with nothing.
         [$code, $out, $error] = $this->git(['rev-parse', '--show-toplevel']);
-        $root                 = $code === 0 ? realpath(rtrim($out, "\r\n")) : false;
+        $root                 = $code === 0 && trim($out) !== '' ? realpath(rtrim($out, "\r\n")) : false;
         if ($root === false) {
-            throw new RuntimeException(sprintf('Git cannot read the working tree in "%s": %s', $this->projectDir, trim($error)));
+            throw new RuntimeException(sprintf('Git cannot read the working tree in "%s": %s', $this->projectDir, trim($error) !== '' ? trim($error) : 'it has none (a bare repository?)'));
         }
-        $real     = $this->real($this->absolute($path));
-        $resolved = $this->inside($real, $root);
-        $written  = $this->inside($this->written($path), $root);
-        if ($resolved === null) {
-            throw new RuntimeException(sprintf('Cannot check the migrations directory "%s": %s "%s", outside the git repository "%s", so git has nothing to compare it with.', $path, $written !== null ? 'it goes through a symbolic link to' : 'it is', $real, $root));
+        $absolute = $this->absolute($path);
+        $written  = [];
+        $dir      = $absolute;
+        do {
+            $written[] = $this->inside($this->normalize($this->real($dir) . '/' . substr($absolute, strlen($dir))), $root);
+            $previous  = $dir;
+            $dir       = dirname($dir);
+        } while ($dir !== $previous);
+        // The first one is the whole path resolved.
+        if ($written[0] === null) {
+            throw new RuntimeException(sprintf('Cannot check the migrations directory "%s": %s "%s", outside the git repository "%s", so git has nothing to compare it with.', $path, array_filter($written, is_string(...)) !== [] ? 'it goes through a symbolic link to' : 'it is', $this->real($absolute), $root));
         }
 
-        return $written === null || $written === $resolved ? [$resolved] : [$resolved, $written];
+        return array_values(array_unique([$written[0], ...array_filter($written, is_string(...))]));
     }
 
     /**
-     * Real path (no symbolic link, no `..`) of a directory; the part that does not exist is kept as it is written.
+     * Real path (no symbolic link) of a directory; the part that does not exist is kept as it is written.
      */
     private function real(string $absolute): string
     {
@@ -218,34 +257,84 @@ readonly class GitMigrationFiles
             $dir = dirname($dir);
         }
 
-        return rtrim((string) $real, '/\\') . substr($absolute, strlen(rtrim($dir, '/')));
+        return $this->normalize($real . '/' . substr($absolute, strlen($dir)));
     }
 
     /**
-     * Absolute path of a directory without resolving the symbolic links below the project directory.
+     * A path with `/` separators and without `.`, `..` and empty segments, from its text only.
      */
-    private function written(string $path): string
+    private function normalize(string $path): string
     {
-        $absolute = $this->absolute($path);
-        if (str_contains($absolute . '/', '/../')) {
-            // What `..` means depends on the links before it: only the real path is certain.
-            return $this->real($absolute);
+        $path     = str_replace(DIRECTORY_SEPARATOR, '/', $path);
+        $segments = [];
+        foreach (explode('/', $path) as $segment) {
+            if ($segment === '..') {
+                array_pop($segments);
+            } elseif ($segment !== '' && $segment !== '.') {
+                $segments[] = $segment;
+            }
         }
-        $project = rtrim($this->projectDir, '/');
-        $below   = str_starts_with($absolute, $project . '/') ? substr($absolute, strlen($project)) : null;
 
-        return $below === null ? $absolute : $this->real($project) . preg_replace('~/(\./)+~', '/', $below);
+        return (str_starts_with($path, '/') ? '/' : '') . implode('/', $segments);
     }
 
     /**
-     * Path of `$directory` from `$root` (empty for the root itself), or null when it is not inside.
+     * Path of `$directory` (normalized) from `$root` (empty for the root itself), or null when it is not inside.
      */
     private function inside(string $directory, string $root): ?string
     {
-        $directory = str_replace(DIRECTORY_SEPARATOR, '/', $directory) . '/';
-        $root      = rtrim(str_replace(DIRECTORY_SEPARATOR, '/', $root), '/') . '/';
+        $root = rtrim($this->normalize($root), '/') . '/';
 
-        return str_starts_with($directory, $root) ? rtrim(substr($directory, strlen($root)), '/') : null;
+        return str_starts_with($directory . '/', $root) ? substr($directory, strlen($root)) : null;
+    }
+
+    /**
+     * Refuses GIT_DIR / GIT_WORK_TREE that make git look at another place than the project's own repository. Git sets
+     * GIT_DIR for the hooks and `rebase --exec` of a linked worktree; without GIT_WORK_TREE it then takes the current
+     * directory for the root, and nothing of the base is found.
+     *
+     * Both variables with a repository git would not find by itself are a deliberate setup, and accepted.
+     *
+     * @throws RuntimeException when they do not match
+     */
+    private function assertSameRepositoryAsTheProject(): void
+    {
+        $environment = getenv();
+        if (!isset($environment['GIT_DIR']) && !isset($environment['GIT_WORK_TREE'])) {
+            return;
+        }
+        $question     = ['rev-parse', '--show-toplevel', '--git-common-dir'];
+        [$code, $out] = $this->git($question);
+        $plain        = array_diff_key($environment, ['GIT_DIR' => '', 'GIT_WORK_TREE' => '']);
+        // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout (console command / test helper only, like open())
+        $process                = @proc_open(['git', '-C', $this->projectDir, ...$question], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $plain);
+        [$plainCode, $plainOut] = $this->read($process, $pipes);
+        if ($code !== 0 || $plainCode !== 0) {
+            // Git cannot read one of them: the caller reports the first, and there is nothing to compare with the second.
+            return;
+        }
+        [$root, $repository]           = $this->rootAndRepository($out);
+        [$plainRoot, $plainRepository] = $this->rootAndRepository($plainOut);
+        if ($repository !== $plainRepository && isset($environment['GIT_DIR'], $environment['GIT_WORK_TREE'])) {
+            return;
+        }
+        if ($root !== $plainRoot || $repository !== $plainRepository) {
+            throw new RuntimeException(sprintf('The environment variables GIT_DIR / GIT_WORK_TREE do not match the project "%s": with them git reads the repository "%s" with "%s" as its root, without them "%s" with "%s". Unset them for this command (git sets GIT_DIR in the hooks of a linked worktree): "env -u GIT_DIR -u GIT_WORK_TREE ...".', $this->projectDir, $repository, $root, $plainRepository, $plainRoot));
+        }
+    }
+
+    /**
+     * @param string $out output of `git rev-parse --show-toplevel --git-common-dir`
+     *
+     * @return array{0: string, 1: string}
+     */
+    private function rootAndRepository(string $out): array
+    {
+        [$root, $repository] = explode("\n", $out) + ['', ''];
+        // Git may answer with a path relative to the project.
+        $absolute = preg_match('~^(/|[A-Za-z]:)~', $repository) === 1 ? $repository : $this->projectDir . '/' . $repository;
+
+        return [$this->real($root), $this->real($absolute)];
     }
 
     /**
@@ -278,7 +367,17 @@ readonly class GitMigrationFiles
      */
     private function git(array $arguments): array
     {
-        $process = $this->open($arguments, $pipes);
+        return $this->read($this->open($arguments, $pipes), $pipes);
+    }
+
+    /**
+     * @param false|resource $process
+     * @param array<int, resource>|null $pipes
+     *
+     * @return array{0: int, 1: string, 2: string} exit code, stdout, stderr
+     */
+    private function read($process, ?array $pipes): array
+    {
         if (!is_resource($process) || !isset($pipes[1], $pipes[2])) {
             return [127, '', 'git could not be started'];
         }

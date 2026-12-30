@@ -596,9 +596,27 @@ A directory that cannot be compared is also **2**, and the PHPUnit helper ends i
 | missing in the working tree, with migrations at the base | **2**: if you moved it, give the new path; if you removed it, take it out of the list |
 | missing in both | printed as `EMPTY`: 0, or 3 with `--strict` |
 
-Limits: the base of a directory is looked up at its path, so when the base has no migrations at that path, every
-migration counts as added and none is out of order. This is right for a new directory, but it also happens after a move
-(until a tag has the new path) and for a directory inside a git submodule (run the gate in the submodule).
+An empty list of directories is **2** too: there is nothing to check.
+
+The gate runs the `git` of the machine and is tested with git 2.18 and later.
+
+**Not covered.** The migrations of the base are looked up at the path of the directory. When the base has none there,
+every migration counts as added and none is out of order (exit 0, also with `--strict`). This is right for a new
+directory, but it also happens:
+
+- after a move, when you give the new path: until a tag has the new path;
+- when the directory is inside a git submodule or another nested repository: run the gate in that repository;
+- when the path was a symbolic link at the base and now is a directory, or a link to another place;
+- with a chain of links (`a -> b -> c`), for what the base had at the middle one (`b`): only `a` and `c` are looked up.
+
+"Added since the base" is per directory: a migration that you move from one directory to another is an added one in the
+second, and `--fix` can rename it. Do not use `--fix` on it if it is already applied somewhere.
+
+**`GIT_DIR` and `GIT_WORK_TREE`.** Git sets `GIT_DIR` in the hooks and in `git rebase --exec` of a linked worktree, and
+then takes the project directory for the root of the repository. When these variables do not match the repository of the
+project, the gate exits **2**: run it with `env -u GIT_DIR -u GIT_WORK_TREE php bin/console …`. If you set both on
+purpose, for a repository that git does not find by itself, they are used as they are. `GIT_DIR` alone works in that case
+only when the project is the root of the repository: set `GIT_WORK_TREE` too.
 
 `1` and `2` win over `3`. In PHP, `fix()` / `fixAll()` throw `Versions\FixFailedException` (a `RuntimeException`);
 its `$rollbackIncomplete` is the same distinction as 2 / 4.
@@ -606,7 +624,7 @@ its `$rollbackIncomplete` is the same distinction as 2 / 4.
 `--fix` is the safe generator step: right after
 `make:migration` / `doctrine:migrations:generate`, it renames each **new** out-of-order migration (file and class name)
 to the next version after every existing one (`now`, or the newest version + 1 second when that is in the future). It
-never touches migrations of the base ref; do not run it on migrations already applied somewhere. It is all or nothing
+never touches the migrations that the directory has at the base ref; do not run it on migrations already applied somewhere. It is all or nothing
 across files and directories: every renamed copy is written next to its target and checked first, and any failure
 leaves every original byte-identical (an incomplete rollback is reported as such, with the files to look at; a source
 that cannot be written back keeps its renamed copy, and the rollback removes only the files this run itself staged,

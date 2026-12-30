@@ -81,6 +81,14 @@ final class CheckVersionsDirectoryTest extends TestCase
         yield 'absolute, non-ASCII' => ['app/migraciónes', '%s/app/migraciónes'];
         yield 'absolute, inside the repository but outside the project' => ['shared/migrations', '%s/shared/migrations'];
         yield 'relative, outside the project' => ['shared/migrations', '../shared/migrations'];
+        yield 'relative, up and down again' => ['app/migrations', '../app/./migrations'];
+        yield 'relative, outside the project and back' => ['shared/migrations', 'src/../../shared//migrations'];
+        yield 'absolute with dots' => ['shared/migrations', '%s/app/../shared/migrations'];
+        yield 'a name that git reads as a pattern' => ['app/:migs', ':migs'];
+        yield 'a name that git reads as a pattern, at the root' => [':(top)migs', '../:(top)migs'];
+        yield 'a name that git reads as an option' => ['app/-migs', '-migs'];
+        yield 'a name that git reads as an option, at the root' => ['--migs', '../--migs'];
+        yield 'a name with wildcards' => ['app/mig[r]*', 'mig[r]*'];
         yield 'the project itself' => ['app', '.'];
         yield 'the root of the repository' => ['', '%s'];
     }
@@ -90,10 +98,90 @@ final class CheckVersionsDirectoryTest extends TestCase
     {
         $directory = rtrim($this->root . '/repo/' . $directory, '/');
         $path      = str_replace('%s', $this->root . '/repo', $path);
+        mkdir($this->app . '/src');
         $this->migration($directory, self::RELEASED);
         $this->release();
 
         $this->assertCompared($directory, $path);
+    }
+
+    /**
+     * Every way to write a directory that was at the base and is now reached through a link.
+     *
+     * @return iterable<string, array{0: string, 1: string, 2: string}> what is moved to `db` and replaced by a link (from the
+     *                                                                  repository), the migrations directory in it, `--path`
+     */
+    public static function replacedByALink(): iterable
+    {
+        yield 'in the project' => ['app/migrations', '', 'migrations'];
+        yield 'in the project, with dots' => ['app/migrations', '', './src/.././migrations/'];
+        yield 'in the project, up and down again' => ['app/migrations', '', '../app/migrations'];
+        yield 'in the project, absolute' => ['app/migrations', '', '%s/app/migrations'];
+        yield 'in the project, through a link outside' => ['app/migrations', '', '%s/../alias/app/migrations'];
+        yield 'outside the project' => ['migrations', '', '../migrations'];
+        yield 'outside the project, down and up' => ['migrations', '', 'src/../../migrations'];
+        yield 'outside the project, from its own directory' => ['migrations', '', '../app/../migrations'];
+        yield 'outside the project, absolute' => ['migrations', '', '%s/migrations'];
+        yield 'outside the project, absolute with dots' => ['migrations', '', '%s/app/../migrations'];
+        yield 'in the project, out of the repository and back' => ['app/migrations', '', '../../alias/app/migrations'];
+        yield 'in the project, through a link in the repository' => ['app/migrations', '', '%s/current/migrations'];
+        yield 'outside the project, through a link and up' => ['migrations', '', '%s/current/../migrations'];
+        yield 'outside the project, through a link outside' => ['migrations', '', '%s/../alias/migrations'];
+        yield 'a parent is the link' => ['shared', '/migrations', '../shared/migrations'];
+        yield 'a parent is the link, absolute' => ['shared', '/migrations', '%s/shared/migrations'];
+        yield 'a parent in the project is the link' => ['app/var', '/migrations', 'var/migrations'];
+    }
+
+    #[DataProvider('replacedByALink')]
+    public function testADirectoryReplacedByALinkIsComparedHoweverItIsWritten(string $moved, string $below, string $path): void
+    {
+        $repo = $this->root . '/repo';
+        $path = str_replace('%s', $repo, $path);
+        symlink($repo, $this->root . '/alias');
+        mkdir($this->app . '/src');
+        file_put_contents($this->app . '/src/keep', '');
+        // The project itself may be reached through a link too, outside the repository or in it.
+        symlink('app', $repo . '/current');
+        $this->migration($repo . '/' . $moved . $below, self::RELEASED);
+        $this->release();
+        rename($repo . '/' . $moved, $repo . '/db');
+        symlink($repo . '/db', $repo . '/' . $moved);
+
+        $this->assertCompared($repo . '/db' . $below, $path);
+        foreach ([$this->root . '/alias/app', $repo . '/current'] as $project) {
+            $this->app = $project;
+            $this->assertCompared($repo . '/db' . $below, $path);
+        }
+
+        $this->migration($repo . '/db' . $below, self::OLD);
+        self::assertSame(Command::SUCCESS, $this->tester()->execute(['--path' => [$path], '--fix' => true]));
+        self::assertTrue(is_file($repo . '/db' . $below . '/Version20991120170001.php'));
+        self::assertFalse(is_file($repo . '/db' . $below . '/' . self::OLD . '.php'));
+    }
+
+    public function testADirectoryMergedIntoANewerOneIsComparedWithBoth(): void
+    {
+        $this->mergedInto('Version20991130000000');
+        $tester = $this->tester();
+        self::assertSame(Command::SUCCESS, $tester->execute(['--strict' => true]), $tester->getDisplay());
+
+        // After the newest of the first place, before the newest of the second.
+        $this->migration($this->app . '/db', 'Version20991125000000');
+        self::assertSame(Command::FAILURE, $this->tester()->execute([]));
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage('migrations: Version20991125000000 sort(s) before Version20991130000000');
+        self::assertMigrationVersionsAreMonotonic($this->app);
+    }
+
+    public function testADirectoryMergedIntoAnOlderOneIsComparedWithWhatItWas(): void
+    {
+        // OLD was at the base, but not in "migrations": for this path it is a new migration.
+        $this->mergedInto(self::OLD);
+
+        self::assertSame(Command::FAILURE, $this->tester()->execute([]));
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage('migrations: ' . self::OLD . ' sort(s) before ' . self::RELEASED);
+        self::assertMigrationVersionsAreMonotonic($this->app);
     }
 
     public function testASymbolicLinkIsComparedWithTheRealDirectory(): void
@@ -165,7 +253,35 @@ final class CheckVersionsDirectoryTest extends TestCase
         symlink('../nowhere', $this->app . '/migrations');
         $this->release();
 
-        $this->assertNotComparable('migrations', 'it is a symbolic link that does not lead to a readable directory');
+        $this->assertNotComparable('migrations', sprintf('"%s/migrations" is a symbolic link that does not lead to a readable directory', $this->app));
+    }
+
+    public function testAParentThatIsABrokenOrLoopingLinkFails(): void
+    {
+        symlink('nowhere', $this->app . '/broken');
+        symlink('loop', $this->app . '/loop');
+        $this->release();
+
+        foreach (['broken', 'loop'] as $link) {
+            foreach (['/migrations', '/some/migrations', '/../migrations'] as $below) {
+                $this->assertNotComparable($link . $below, sprintf('"%s/%s" is a symbolic link that does not lead to a readable directory', $this->app, $link));
+            }
+        }
+    }
+
+    public function testAnEmptyListOfDirectoriesFails(): void
+    {
+        $this->migration($this->app . '/migrations', self::RELEASED);
+        $this->release();
+
+        foreach ([[], ['--strict' => true], ['--fix' => true]] as $options) {
+            $tester = new CommandTester(new CheckMigrationVersionsCommand(new MonotonicVersionsChecker(new GitMigrationFiles($this->app), [])));
+            self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $tester->execute($options));
+            self::assertStringContainsString('There is no migrations directory to check', $this->text($tester));
+        }
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('There is no migrations directory to check');
+        self::assertMigrationVersionsAreMonotonic($this->app, []);
     }
 
     public function testADirectoryThatCannotBeReadFails(): void
@@ -271,6 +387,21 @@ final class CheckVersionsDirectoryTest extends TestCase
             $message = $e->getMessage();
         }
         self::assertStringContainsString($reason, (string) $message);
+    }
+
+    /**
+     * `migrations` (RELEASED at the base) is moved into `db` ($other at the base) and becomes a link to it.
+     */
+    private function mergedInto(string $other): void
+    {
+        $this->migration($this->app . '/migrations', self::RELEASED);
+        $this->migration($this->app . '/db', $other);
+        $this->release();
+        exec('rm -r ' . escapeshellarg($this->app . '/migrations'));
+        $this->migration($this->app . '/db', self::RELEASED);
+        symlink('db', $this->app . '/migrations');
+        // PHP remembers for two minutes that this path was not a link.
+        clearstatcache(true);
     }
 
     private function migration(string $directory, string $version): void

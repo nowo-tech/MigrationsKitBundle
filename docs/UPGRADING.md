@@ -86,12 +86,17 @@ These cases used to pass without a real comparison, in the command and in the PH
 |------|-----|------------|
 | Non-ASCII path, symbolic link inside the repository, or absolute path outside the project but inside the repository | compared; **1** if a migration is out of order | Rename the migration (`--fix` if it is not applied anywhere yet) |
 | Directory outside the repository, directly or through a symbolic link | **2** | Run the gate in the repository that holds the migrations, and take the path out here |
-| Directory without read permission, or broken symbolic link | **2** | Fix the permissions or the link |
+| Directory without read permission, or broken symbolic link in the path | **2** | Fix the permissions or the link |
+| `GIT_DIR` / `GIT_WORK_TREE` that do not match the repository of the project, for example in a hook of a linked worktree | **2** | Run the gate with `env -u GIT_DIR -u GIT_WORK_TREE` |
+| Empty list of directories (`paths: []`) | **2** | List the directories, or remove the step |
 | Directory missing, but the base (latest tag or `--base`) has migrations in it | **2** | See below |
 
 **You moved or removed the directory on purpose?** Give the new path in `nowo_migrations_kit.monotonic_versions.paths`,
 `--path` or the helper's `$paths`, or take the old one out of the list. The gate does not look at a path that is not
 listed. If a branch is older than `--base` and does not have the directory yet, update the branch.
+
+**Sparse checkout:** a migrations directory that the checkout leaves out is missing in the working tree, so the gate
+exits 2. Add it to the sparse checkout (`git sparse-checkout add <directory>`; `sparse-checkout` in `actions/checkout`).
 
 ## To 2.9.1
 

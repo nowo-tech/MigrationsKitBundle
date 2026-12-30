@@ -31,9 +31,12 @@ use function rename;
 use function restore_error_handler;
 use function set_error_handler;
 use function sprintf;
+use function str_replace;
 use function sys_get_temp_dir;
 use function trim;
 use function uniqid;
+
+use const E_ALL;
 
 /**
  * "No tag yet" (exit 0, or 3 with --strict) against "git cannot read the repository" (always exit 2), with real
@@ -43,7 +46,7 @@ final class CheckVersionsGitFailureTest extends TestCase
 {
     use MonotonicMigrationVersionsTrait;
 
-    private const ENV = ['PATH', 'LANG', 'LANGUAGE', 'LC_ALL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_TEST_ASSUME_DIFFERENT_OWNER'];
+    private const ENV = ['PATH', 'LANG', 'LANGUAGE', 'LC_ALL', 'GIT_CONFIG_GLOBAL', 'GIT_CONFIG_SYSTEM', 'GIT_DIR', 'GIT_WORK_TREE'];
 
     private string $root;
 
@@ -57,6 +60,8 @@ final class CheckVersionsGitFailureTest extends TestCase
         foreach (self::ENV as $name) {
             $this->env[$name] = getenv($name);
         }
+        $this->setEnv('GIT_DIR', false);
+        $this->setEnv('GIT_WORK_TREE', false);
         $this->setEnv('GIT_CONFIG_GLOBAL', '/dev/null');
         $this->setEnv('GIT_CONFIG_SYSTEM', '/dev/null');
         $this->root = realpath(sys_get_temp_dir()) . '/nowo-mk-git-failure-' . uniqid();
@@ -95,8 +100,9 @@ final class CheckVersionsGitFailureTest extends TestCase
 
     public function testARepositoryOfAnotherOwnerFails(): void
     {
+        // What git (2.35.2 or later) answers to every command there. An older git has no such check.
         $repo = $this->repository();
-        $this->setEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1');
+        $this->refuseTheOwner();
 
         self::assertStringContainsString('safe.directory', $this->assertGitFailure($repo));
     }
@@ -168,7 +174,7 @@ final class CheckVersionsGitFailureTest extends TestCase
     public function testAWorktreeWhoseMainRepositoryIsThereGetsNoHint(): void
     {
         [$worktree] = $this->worktree(true);
-        $this->setEnv('GIT_TEST_ASSUME_DIFFERENT_OWNER', '1');
+        $this->refuseTheOwner();
 
         self::assertStringNotContainsString('Hint', $this->assertGitFailure($worktree));
     }
@@ -185,6 +191,9 @@ final class CheckVersionsGitFailureTest extends TestCase
         $repo = $this->repository();
         mkdir($this->root . '/bin');
         $this->setEnv('PATH', $this->root . '/bin');
+        // PHPUnit masks the warnings, which would make every one look silenced.
+        // @phpstan-ignore frankenphp.worker.noErrorReportingMutation (PHPUnit test, restored in finally)
+        $reporting = error_reporting(E_ALL);
         // A debug error handler turns every warning that is not silenced into an exception.
         // @phpstan-ignore frankenphp.worker.noSetErrorExceptionHandler (PHPUnit test, restored in finally)
         set_error_handler(static function (int $level, string $message): bool {
@@ -198,6 +207,8 @@ final class CheckVersionsGitFailureTest extends TestCase
             $message = $this->assertGitFailure($repo);
         } finally {
             restore_error_handler();
+            // @phpstan-ignore frankenphp.worker.noErrorReportingMutation (PHPUnit test: this restores it)
+            error_reporting($reporting);
         }
 
         self::assertStringContainsString('git could not be started', $message);
@@ -217,6 +228,21 @@ final class CheckVersionsGitFailureTest extends TestCase
         $this->assertNothingToCompare($this->repository());
     }
 
+    public function testAnOldGitWithoutWorkingTreeIsAFailure(): void
+    {
+        // An old git answers with nothing, and no error, in a repository without working tree.
+        $repo = $this->repository();
+        $this->git($repo, 'tag v1.0.0');
+        $this->fakeGit('[ "$4" = --show-toplevel ] && exit 0; exec "$REAL" "$@"');
+        $tester = $this->tester($repo);
+
+        self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $tester->execute([]));
+        self::assertStringContainsString('Git cannot read the working tree in', $this->text($tester));
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(sprintf('Git cannot read the working tree in "%s": it has none (a bare repository?)', $repo));
+        self::assertMigrationVersionsAreMonotonic($repo);
+    }
+
     public function testDescribeThatFailsWithAReachableTagIsAFailure(): void
     {
         $repo = $this->repository();
@@ -232,6 +258,71 @@ final class CheckVersionsGitFailureTest extends TestCase
         $this->fakeGit('[ "$3" = tag ] && { echo "fatal: tag is broken" >&2; exit 128; }; exec "$REAL" "$@"');
 
         self::assertStringContainsString('fatal: tag is broken', $this->assertGitFailure($repo, 'the latest tag'));
+    }
+
+    /**
+     * @return iterable<string, array{0: false|string, 1: false|string}> GIT_DIR and GIT_WORK_TREE (%s = the test directory)
+     */
+    public static function environmentsThatDoNotMatch(): iterable
+    {
+        yield 'GIT_DIR of the linked worktree, as in its hooks' => ['%s/repo/.git/worktrees/linked', false];
+        yield 'GIT_WORK_TREE is the project' => [false, '%s/linked/app'];
+        yield 'both, GIT_WORK_TREE is the project' => ['%s/repo/.git/worktrees/linked', '%s/linked/app'];
+        yield 'GIT_DIR of another repository' => ['%s/other/.git', false];
+    }
+
+    #[DataProvider('environmentsThatDoNotMatch')]
+    public function testAGitEnvironmentThatDoesNotMatchTheProjectFails(string|false $gitDir, string|false $workTree): void
+    {
+        $project = $this->projectInAWorktree();
+        self::assertSame(Command::FAILURE, $this->tester($project)->execute([]), 'Compared without the variables.');
+        mkdir($this->root . '/other');
+        $this->git($this->root . '/other', 'init -q');
+        $this->git($this->root . '/other', '-c user.name=Dev -c user.email=dev@example.com commit -q --allow-empty -m other');
+        $this->setGitEnvironment($gitDir, $workTree);
+
+        foreach ([[], ['--strict' => true], ['--base' => 'HEAD']] as $options) {
+            $tester = $this->tester($project);
+            self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $tester->execute($options), $tester->getDisplay());
+            self::assertStringContainsString('GIT_DIR / GIT_WORK_TREE do not match the project', $this->text($tester));
+        }
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(sprintf('GIT_DIR / GIT_WORK_TREE do not match the project "%s"', $project));
+        self::assertMigrationVersionsAreMonotonic($project);
+    }
+
+    public function testAGitEnvironmentThatMatchesTheProjectIsAccepted(): void
+    {
+        $project = $this->projectInAWorktree();
+
+        $this->setGitEnvironment('%s/repo/.git/worktrees/linked', '%s/linked');
+        self::assertSame(Command::FAILURE, $this->tester($project)->execute([]));
+        // GIT_DIR alone is right when the project is the root.
+        $this->setGitEnvironment('%s/repo/.git/worktrees/linked', false);
+        self::assertSame(Command::FAILURE, $this->tester($this->root . '/linked')->execute(['--path' => ['app/migrations']]));
+    }
+
+    public function testADeliberateGitEnvironmentIsAccepted(): void
+    {
+        $repo = $this->repository();
+        file_put_contents($repo . '/migrations/Version20991120170000.php', "<?php\n");
+        $this->git($repo, 'add -A');
+        $this->git($repo, 'commit -q -m second');
+        $this->git($repo, 'tag v1.0.0');
+        file_put_contents($repo . '/migrations/Version20261105090000.php', "<?php\n");
+        // The working tree has no `.git`; then it is also inside an unrelated repository.
+        rename($repo . '/.git', $this->root . '/separate.git');
+        $this->setGitEnvironment('%s/separate.git', '%s/repo');
+        self::assertSame(Command::FAILURE, $this->tester($repo)->execute([]));
+
+        $this->setGitEnvironment(false, false);
+        $this->git($this->root, 'init -q');
+        $this->setGitEnvironment('%s/separate.git', '%s/repo');
+        self::assertSame(Command::FAILURE, $this->tester($repo)->execute([]));
+
+        // Variables that git cannot use are still reported with its message.
+        $this->setGitEnvironment('%s/nowhere.git', '%s/repo');
+        $this->assertGitFailure($repo);
     }
 
     /**
@@ -302,7 +393,7 @@ final class CheckVersionsGitFailureTest extends TestCase
     {
         $repo = $this->repository();
         $this->git($repo, 'tag v1.0.0');
-        $this->git($repo, 'worktree add -q -b linked ../linked');
+        $this->git($repo, 'worktree add -b linked ../linked');
         $file   = $this->root . '/linked/.git';
         $target = $repo . '/.git/worktrees/linked';
         self::assertSame('gitdir: ' . $target, trim((string) file_get_contents($file)));
@@ -312,6 +403,34 @@ final class CheckVersionsGitFailureTest extends TestCase
         }
 
         return [$this->root . '/linked', $target];
+    }
+
+    /**
+     * The subdirectory `app` of a linked worktree, with a migration that is out of order since v1.0.0.
+     */
+    private function projectInAWorktree(): string
+    {
+        $repo = $this->repository();
+        mkdir($repo . '/app/migrations', 0o777, true);
+        file_put_contents($repo . '/app/migrations/Version20991120170000.php', "<?php\n");
+        $this->git($repo, 'add -A');
+        $this->git($repo, 'commit -q -m second');
+        $this->git($repo, 'tag v1.0.0');
+        $this->git($repo, 'worktree add -b linked ../linked');
+        file_put_contents($this->root . '/linked/app/migrations/Version20261105090000.php', "<?php\n");
+
+        return $this->root . '/linked/app';
+    }
+
+    private function setGitEnvironment(string|false $gitDir, string|false $workTree): void
+    {
+        $this->setEnv('GIT_DIR', $gitDir === false ? false : str_replace('%s', $this->root, $gitDir));
+        $this->setEnv('GIT_WORK_TREE', $workTree === false ? false : str_replace('%s', $this->root, $workTree));
+    }
+
+    private function refuseTheOwner(): void
+    {
+        $this->fakeGit('echo "fatal: detected dubious ownership in repository" >&2; echo "To add an exception for this directory, call: git config --global --add safe.directory ..." >&2; exit 128');
     }
 
     /**

@@ -195,15 +195,16 @@ final class MonotonicVersionsGitTest extends TestCase
         self::assertTrue(is_file($this->repo . '/tenant/Version20991120170001.php'));
     }
 
-    public function testAPathGitReadsAsAnOptionIsReportedRatherThanIgnored(): void
+    public function testATreeThatCannotBeReadIsReported(): void
     {
-        // --path comes from the command line, so "--migrations" reaches git as an unknown option. git fails, and the
-        // failure has to surface: a gate that quietly treated it as "no migrations here" would pass by looking at
-        // nothing. No shell is involved - the arguments are an argv list - so this is a report, not an injection.
-        $this->expectException(RuntimeException::class);
-        $this->expectExceptionMessage('git ls-tree failed for "--migrations" at "HEAD"');
+        // The commit is there but its tree is not (a damaged repository): never "no migrations at the base".
+        exec(sprintf('cd %s/.git/objects && tree=$(git rev-parse HEAD^{tree}) && rm -f "$(echo "$tree" | cut -c1-2)/$(echo "$tree" | cut -c3-)"', escapeshellarg($this->repo)));
+        self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $this->tester()->execute([]));
 
-        (new GitMigrationFiles($this->repo))->atRef('HEAD', '--migrations');
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('git ls-tree failed for "migrations" at "v1.0.0"');
+
+        self::assertMigrationVersionsAreMonotonic($this->repo);
     }
 
     public function testGitThatCannotBeStartedIsReportedWithItsOwnMessage(): void

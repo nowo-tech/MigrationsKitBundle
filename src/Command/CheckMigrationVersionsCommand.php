@@ -43,12 +43,15 @@ use function sprintf;
 
         Exit 0 when every added migration sorts after the base (or there is no tag yet), 1 on any out-of-order migration,
         2 when git or the base ref cannot be read or --fix cannot rename. "Git cannot be read" includes a directory
-        without repository, a repository without commits, git not installed, and a linked worktree whose main repository
-        is not there. It is also 2 when a migrations directory cannot be compared: unreadable, outside the repository, or
-        missing although the base has migrations in it (moved? give its new path). In a shallow clone the tags may be missing: fetch them, or there is nothing to compare.
+        without repository, a repository without commits, git not installed, a linked worktree whose main repository is
+        not there, and GIT_DIR / GIT_WORK_TREE that do not match the project. It is also 2 when a migrations directory
+        cannot be compared: unreadable, outside the repository, or missing although the base has migrations in it
+        (moved? give its new path), and when the list of directories is empty.
 
-        --fix renames only migrations added since the base (file and class name), all or nothing: run it before they are
-        pushed or applied anywhere.
+        In a shallow clone the tags may be missing: fetch them, or there is nothing to compare.
+
+        --fix renames only migrations added to their directory since the base (file and class name), all or nothing: run
+        it before they are pushed or applied anywhere.
 
         With --strict: 3 instead of 0 when nothing was compared (no base ref, or a directory with no migration at the
         base nor in the working tree: a misspelt path?), and 4 instead of 2 when --fix failed and its rollback was

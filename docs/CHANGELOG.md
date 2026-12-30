@@ -69,7 +69,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - the directory is outside the repository, directly or through a symbolic link: it now exits **2**;
   - the directory cannot be read, or is a broken symbolic link: it now exits **2** (it was "0 migration(s) added");
   - the directory does not exist but the base has migrations in it: it now exits **2** and asks for the new path. A path
-    that exists on neither side is still `EMPTY` (0, or 3 with `--strict`).
+    that exists on neither side is still `EMPTY` (0, or 3 with `--strict`);
+  - a parent directory of the path is a broken symbolic link, or a link to itself: it now exits **2**;
+  - `GIT_DIR` / `GIT_WORK_TREE` do not match the repository of the project (git sets `GIT_DIR` in the hooks and in
+    `rebase --exec` of a linked worktree): it now exits **2** and says how to unset them. Both variables set on purpose
+    for another repository still work;
+  - the list of directories is empty (`paths: []`): it now exits **2**.
+- `check-versions`: a directory whose name starts with `-` or `:` is compared. Before, git took the name for an option or
+  a pattern.
+
+### Added
+
+- `GitMigrationFiles::isShallow()` and `MonotonicVersionsChecker::isShallowClone()`: whether the checkout is a shallow
+  clone.
 
 ### Changed
 
