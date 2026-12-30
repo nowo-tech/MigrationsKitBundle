@@ -45,9 +45,15 @@ As an integrator running FrankenPHP worker with `FRANKENPHP_RESET_KERNEL` unset 
 
 ## Requirements
 
+- **FR-BUNDLE-001**: `NowoMigrationsKitBundle` registers the `MigrationsKitExtension` and the `ExactKeyColumnsPass` compiler pass.
+- **FR-CFG-001**: The configuration root `nowo_migrations_kit` defines `connection` (default `default`), `collation_check`, `monotonic_versions` and `key_collation_check`.
+- **FR-CFG-002**: `MigrationsKitExtension` loads the services, binds `CreateTablesService` and `SchemaChecker` to the configured DBAL connection, passes the gate settings to their services and autoconfigures `ExactKeyColumnsInterface` implementations.
+- **FR-DI-001**: `Resources/config/services.yaml` wires the parser, the migration services, the checkers and the console commands.
 - **FR-SCHEMA-001**: `SchemaChecker` exposes `tableExists`, `columnExists`, `indexExists`, `foreignKeyExists`, etc. without container injection.
 - **FR-MIG-001**: `CreateTablesService::apply()` returns ordered SQL for create/alter/drop operations from MDK arrays.
 - **FR-MIG-002**: `MigrationDefinitionKeys` documents canonical array keys (`tables`, `columns`, `indexes`, …).
+- **FR-MIG-003**: `SchemaNameGenerator` builds deterministic primary key, index and foreign key names (`PK_`, `IDX_`, `FK_` and a hash of the table and columns); `SchemaAssetName` reads the name of a schema asset across DBAL versions.
+- **FR-SCHEMA-002**: `TableSchemaHelper` sets primary keys and creates the schema comparator in a way that works across DBAL versions.
 - **FR-MIG-004**: Parser validates definition structure before SQL generation.
 - **FR-MIG-005**: `IdField` provides reusable primary-key column template.
 - **FR-COLL-001** (2.3, spec [002](../002-collation-check/spec.md)): `CollationChecker` compares the database, its tables and string columns with one expected collation and returns a `CollationReport` of `CollationMismatch` rows; `nowo:migrations:check-collations` exits non-zero on any mismatch (CI gate).
@@ -57,6 +63,15 @@ As an integrator running FrankenPHP worker with `FRANKENPHP_RESET_KERNEL` unset 
 - **FR-WORKER-001**: Bundle helpers hold no per-request mutable state; safe when the FrankenPHP kernel is reused (`FRANKENPHP_RESET_KERNEL` unset/false) without relying on `services_resetter`.
 - **FR-WORKER-002**: PHPStan FrankenPHP `ruleset-classic` and `ruleset-worker-strict` (includes worker) are included for `src/` analysis.
 - **FR-WORKER-003**: Worker audit document is published and linked from README / DEMO-FRANKENPHP.
+
+---
+
+## Non-goals
+
+- Replacing Doctrine Migrations: the bundle helps to write and check migrations.
+- Changing collations: the two collation commands only report differences.
+- Behaviour that is not documented in this specification or in the integrator documentation.
+- The `demo/` trees: they are illustrative and not part of the package API.
 
 ---
 
