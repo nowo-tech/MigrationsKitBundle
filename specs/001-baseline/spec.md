@@ -5,7 +5,8 @@
 
 **Package**: `nowo-tech/migrations-kit-bundle`  
 **Configuration root**: `nowo_migrations_kit`  
-**Code inventory**: [`code-inventory.md`](code-inventory.md)
+**Code inventory**: [`code-inventory.md`](code-inventory.md)  
+**Integrator specification**: [`docs/SPEC-DRIVEN-DEVELOPMENT.md`](../../docs/SPEC-DRIVEN-DEVELOPMENT.md) (integrator docs: [installation](../../docs/INSTALLATION.md), [configuration](../../docs/CONFIGURATION.md), [usage](../../docs/USAGE.md))
 
 ---
 
@@ -72,6 +73,20 @@ As an integrator running FrankenPHP worker with `FRANKENPHP_RESET_KERNEL` unset 
 - Changing collations: the two collation commands only report differences.
 - Behaviour that is not documented in this specification or in the integrator documentation.
 - The `demo/` trees: they are illustrative and not part of the package API.
+
+---
+
+## Key entities
+
+- **MDK array**: the declarative schema definition (`MigrationDefinitionKeys`) that `CreateTablesService` turns into SQL.
+- **`CollationReport`** and **`CollationMismatch`**: the result of the collation check.
+- **Exact key columns**: the identity and access-key columns that installed packages declare through `ExactKeyColumnsInterface`.
+
+## Assumptions
+
+- The host application uses Doctrine DBAL and Doctrine Migrations, and runs the migrations itself.
+- The configured connection points at the database that the migrations change.
+- The version-order check needs `git` and the base ref in the local repository.
 
 ---
 
