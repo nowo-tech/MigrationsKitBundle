@@ -111,7 +111,7 @@ if ($checker->tableExists('user') && !$checker->columnExists('user', 'beta_enabl
 - **Declarative definitions:** Tables, columns, indexes, foreign keys as arrays (see [DECLARATIVE_SCHEMA.md](DECLARATIVE_SCHEMA.md) and `MigrationDefinitionKeys`).
 - **Idempotent migrations:** The service only emits SQL for what is missing or changed.
 - **Flexible usage:** Use the emitter for one-shot apply, or collect SQL and interleave with manual `addSql()`.
-- **Reusable audit columns:** For common columns (created_at, updated_at, created_by, updated_by), see the demo's [field dictionary](../demo/README.md#field-dictionary-migrationsfielddictionary) (`migrations/FieldDictionary/AuditFields`).
+- **Reusable audit columns:** For common columns (created_at, updated_at, created_by, updated_by), see the demo's [field dictionary](../demo/README.md#field-dictionary-optional) (`migrations/FieldDictionary/AuditFields`).
 
 ## See also
 
