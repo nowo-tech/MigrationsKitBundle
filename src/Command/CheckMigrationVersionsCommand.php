@@ -44,7 +44,8 @@ use function sprintf;
         Exit 0 when every added migration sorts after the base (or there is no tag yet), 1 on any out-of-order migration,
         2 when git or the base ref cannot be read or --fix cannot rename. "Git cannot be read" includes a directory
         without repository, a repository without commits, git not installed, and a linked worktree whose main repository
-        is not there. In a shallow clone the tags may be missing: fetch them, or there is nothing to compare.
+        is not there. It is also 2 when a migrations directory cannot be compared: unreadable, outside the repository, or
+        missing although the base has migrations in it (moved? give its new path). In a shallow clone the tags may be missing: fetch them, or there is nothing to compare.
 
         --fix renames only migrations added since the base (file and class name), all or nothing: run it before they are
         pushed or applied anywhere.

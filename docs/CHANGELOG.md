@@ -62,6 +62,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   that was green for this reason will fail**: see `docs/UPGRADING.md`.
 - When git is not installed, the error is always "git could not be started" with exit 2. Before, `--base` could give an
   empty reason, or an uncaught exception in debug mode.
+- `check-versions` (with and without `--base`) and the PHPUnit helper no longer pass without a real comparison when:
+  - the path of the migrations directory has non-ASCII characters (`migraciónes`), or is a symbolic link to a directory
+    of the repository, or is an absolute path inside the repository but outside the project: the migrations of the base
+    were not found, so an out-of-order migration passed. They are now compared, and it exits **1**;
+  - the directory is outside the repository, directly or through a symbolic link: it now exits **2**;
+  - the directory cannot be read, or is a broken symbolic link: it now exits **2** (it was "0 migration(s) added");
+  - the directory does not exist but the base has migrations in it: it now exits **2** and asks for the new path. A path
+    that exists on neither side is still `EMPTY` (0, or 3 with `--strict`).
 
 ### Changed
 

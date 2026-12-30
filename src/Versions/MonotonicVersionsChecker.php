@@ -31,6 +31,7 @@ use function fwrite;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_dir;
 use function is_file;
 use function link;
 use function random_bytes;
@@ -100,7 +101,8 @@ final readonly class MonotonicVersionsChecker
      * @param list<string>|null $paths null = the configured directories
      * @param string|null $base null = the configured base, else the latest tag
      *
-     * @throws RuntimeException when git cannot read the repository or the base ref
+     * @throws RuntimeException when git cannot read the repository or the base ref, or a directory cannot be compared
+     *                          (unreadable, outside the repository, or missing although the base has migrations in it)
      *
      * @return list<MonotonicVersionsReport> empty when there is no base (no tag yet)
      */
@@ -112,8 +114,11 @@ final readonly class MonotonicVersionsChecker
         }
         $reports = [];
         foreach ($paths ?? $this->paths as $path) {
-            $before    = $this->files->atRef($ref, $path);
-            $now       = $this->files->current($path);
+            $before = $this->files->atRef($ref, $path);
+            $now    = $this->files->current($path);
+            if ($before !== [] && !is_dir($this->files->absolute($path))) {
+                throw new RuntimeException(sprintf('The migrations directory "%s" does not exist, but it holds %d migration(s) at %s: nothing can be compared. If it was moved or removed on purpose, use its new path in --path, in nowo_migrations_kit.monotonic_versions.paths or in the PHPUnit helper (or take it out of the list).', $path, count($before), $ref));
+            }
             $reports[] = new MonotonicVersionsReport($path, $ref, MigrationVersions::max($before), MigrationVersions::added($before, $now), MigrationVersions::violations($before, $now));
         }
 

@@ -4,6 +4,7 @@
 
 - [Unreleased](#unreleased)
   - [`check-versions` fails when git cannot read the repository (new failure possible)](#check-versions-fails-when-git-cannot-read-the-repository-new-failure-possible)
+  - [`check-versions` fails when a migrations directory cannot be compared (new failure possible)](#check-versions-fails-when-a-migrations-directory-cannot-be-compared-new-failure-possible)
 - [To 2.9.1](#to-291)
 - [To 2.9.0](#to-290)
   - [The key-collation gate now checks the own default of the tables too (new failure possible)](#the-key-collation-gate-now-checks-the-own-default-of-the-tables-too-new-failure-possible)
@@ -76,6 +77,21 @@ your own code before you call the helper.
 Nothing changes when the repository is readable and has no tag: exit 0 with a note (3 with `--strict`). If the note says
 that the clone is shallow, fetch the tags (`git fetch --unshallow --tags`, or `fetch-depth: 0` with
 `actions/checkout`): until then the gate compares nothing.
+
+### `check-versions` fails when a migrations directory cannot be compared (new failure possible)
+
+These cases used to pass without a real comparison, in the command and in the PHPUnit helper:
+
+| Case | Now | What to do |
+|------|-----|------------|
+| Non-ASCII path, symbolic link inside the repository, or absolute path outside the project but inside the repository | compared; **1** if a migration is out of order | Rename the migration (`--fix` if it is not applied anywhere yet) |
+| Directory outside the repository, directly or through a symbolic link | **2** | Run the gate in the repository that holds the migrations, and take the path out here |
+| Directory without read permission, or broken symbolic link | **2** | Fix the permissions or the link |
+| Directory missing, but the base (latest tag or `--base`) has migrations in it | **2** | See below |
+
+**You moved or removed the directory on purpose?** Give the new path in `nowo_migrations_kit.monotonic_versions.paths`,
+`--path` or the helper's `$paths`, or take the old one out of the list. The gate does not look at a path that is not
+listed. If a branch is older than `--base` and does not have the directory yet, update the branch.
 
 ## To 2.9.1
 

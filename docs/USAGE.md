@@ -567,7 +567,7 @@ php bin/console nowo:migrations:check-versions --strict         # exit 3 when no
 ```
 
 Exit **0** when every added migration sorts after the base (or there is no tag yet), **1** on an out-of-order
-migration, **2** when git or the base ref cannot be read, or when `--fix` cannot finish (it then renames nothing, unless the
+migration, **2** when git or the base ref cannot be read, when a migrations directory cannot be compared, or when `--fix` cannot finish (it then renames nothing, unless the
 error says **ROLLBACK INCOMPLETE**).
 
 With **`--strict`** (since 2.8) the cases that share a code are told apart; the default codes do not change:
@@ -576,7 +576,7 @@ With **`--strict`** (since 2.8) the cases that share a code are told apart; the 
 |------|--------------------|-----------------|
 | 0 | every added migration sorts after the base, or there is nothing to compare | every directory compared, all in order (or `--fix` renamed them all) |
 | 1 | an out-of-order migration (without `--fix`) | same |
-| 2 | git / the base ref cannot be read, or `--fix` failed and **nothing was changed** | same |
+| 2 | git / the base ref cannot be read, a migrations directory cannot be compared, or `--fix` failed and **nothing was changed** | same |
 | 3 | — | nothing compared: no base ref (no tag, no `--base`), or a directory with no migration at the base nor in the working tree (printed as `EMPTY <path>`: a misspelt path?) |
 | 4 | — (2) | `--fix` failed and its rollback is **incomplete**: the error says ROLLBACK INCOMPLETE and lists the files to look at |
 
@@ -584,6 +584,21 @@ With **`--strict`** (since 2.8) the cases that share a code are told apart; the 
 user, and git not installed. The error gives git's own message. It also covers a linked worktree mounted alone in a
 container: its `.git` is a file that points to the main repository, so mount that one too, at the same path. "No tag"
 means that git reads the repository and no tag is reachable from `HEAD`.
+
+A directory that cannot be compared is also **2**, and the PHPUnit helper ends in error (since 2.9.2):
+
+| Migrations directory | Result |
+|----------------------|--------|
+| relative, or absolute inside the repository | the same check |
+| symbolic link to a directory inside the repository | compared with the real directory, and with the path of the link if the base had a directory there |
+| outside the repository, or a symbolic link that leads outside | **2**: git has nothing to compare it with |
+| exists but cannot be read, or a broken symbolic link | **2** |
+| missing in the working tree, with migrations at the base | **2**: if you moved it, give the new path; if you removed it, take it out of the list |
+| missing in both | printed as `EMPTY`: 0, or 3 with `--strict` |
+
+Limits: the base of a directory is looked up at its path, so when the base has no migrations at that path, every
+migration counts as added and none is out of order. This is right for a new directory, but it also happens after a move
+(until a tag has the new path) and for a directory inside a git submodule (run the gate in the submodule).
 
 `1` and `2` win over `3`. In PHP, `fix()` / `fixAll()` throw `Versions\FixFailedException` (a `RuntimeException`);
 its `$rollbackIncomplete` is the same distinction as 2 / 4.
@@ -634,7 +649,7 @@ final class MigrationVersionsTest extends TestCase
 }
 ```
 
-When git cannot read the repository the test ends in error, with the same message as the command.
+When git cannot read the repository, or a directory cannot be compared, the test ends in error, with the same message as the command.
 
 CI checkouts need the history and the tags (`fetch-depth: 0` with `actions/checkout`), else there is no base and the gate
 passes with a note. In a shallow clone the note says so, and `git fetch --unshallow --tags` gets them.
@@ -839,7 +854,7 @@ The bundle dispatches no events and exposes no SPI interfaces; none are needed f
 
 **Known limitations**
 
-- Git access for the versions gate goes through the final class `GitMigrationFiles` (runs `git`); there is no interface
+- Git access for the versions gate goes through the class `GitMigrationFiles` (runs `git`); there is no interface
   yet to substitute another source of the base release's migrations.
 - Schema definitions are plain arrays keyed by `MigrationDefinitionKeys`; there are no typed definition objects.
 
