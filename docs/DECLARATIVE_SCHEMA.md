@@ -114,7 +114,7 @@ MDK::COLUMNS => [
 
 **If the column has an index:** You must drop the index first, then rename the column, then add the index on the new name. The bundle applies `drop_indexes` before column renames, then adds new indexes, so you can do it in one definition. See [USAGE.md](USAGE.md#renaming-a-column-that-has-an-index).
 
-**Reusing column definitions:** The bundle provides **`Nowo\MigrationsKitBundle\FieldDictionary\IdField`** for the standard `id` column: `IdField::column()` and `IdField::primaryKey()`. You can centralise other common columns (e.g. audit timestamps, created_by/updated_by) in a helper class. The demos provide **`migrations/FieldDictionary/AuditFields`** for this; see [demo/README.md](../demo/README.md#field-dictionary-migrationsfielddictionary) and [USAGE.md](USAGE.md#reusable-audit-columns-field-dictionary).
+**Reusing column definitions:** The bundle provides **`Nowo\MigrationsKitBundle\FieldDictionary\IdField`** for the standard `id` column: `IdField::column()` and `IdField::primaryKey()`. You can centralise other common columns (e.g. audit timestamps, created_by/updated_by) in a helper class. The demos provide **`migrations/FieldDictionary/AuditFields`** for this; see [demo/README.md](../demo/README.md#field-dictionary-optional) and [USAGE.md](USAGE.md#reusable-audit-columns-field-dictionary).
 
 ### Supported types (DBAL)
 

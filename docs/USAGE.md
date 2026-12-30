@@ -327,7 +327,7 @@ To avoid repeating the same audit column definitions (timestamps, user reference
 - **Timestamps:** `AuditFields::createdAt()`, `AuditFields::updatedAt()`, `AuditFields::timestampColumns()` — use in `MDK::COLUMNS`.
 - **User references** (created_by / updated_by), in two phases: **Phase 1** — add column only: `AuditFields::createdBy()`, `AuditFields::updatedBy()`, or `AuditFields::userRefColumns()` in `MDK::COLUMNS`. **Phase 2** — add foreign key: `AuditFields::createdByForeignKey($userTableName)`, `AuditFields::updatedByForeignKey($userTableName)`, or `AuditFields::userRefForeignKeys($userTableName)` in `MDK::FOREIGN_KEYS`.
 
-Add to your app: create `migrations/FieldDictionary/AuditFields.php` (or copy from the demo) and register the namespace in `composer.json` autoload: `"DoctrineMigrations\\FieldDictionary\\": "migrations/FieldDictionary/"`. See [demo/README.md](../demo/README.md#field-dictionary-migrationsfielddictionary) for the full API and usage.
+Add to your app: create `migrations/FieldDictionary/AuditFields.php` (or copy from the demo) and register the namespace in `composer.json` autoload: `"DoctrineMigrations\\FieldDictionary\\": "migrations/FieldDictionary/"`. See [demo/README.md](../demo/README.md#field-dictionary-optional) for the full API and usage.
 
 ---
 
