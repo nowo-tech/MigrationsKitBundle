@@ -15,11 +15,13 @@ use RuntimeException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
+use function chdir;
 use function chmod;
 use function clearstatcache;
 use function escapeshellarg;
 use function exec;
 use function file_put_contents;
+use function getcwd;
 use function implode;
 use function is_dir;
 use function is_file;
@@ -302,13 +304,199 @@ final class CheckVersionsDirectoryTest extends TestCase
         $this->assertNotComparable('db/migrations', sprintf('check the permissions of "%s/db"', $this->app));
     }
 
+    /**
+     * `cur` is a link to `sub/app`, so `cur/../migrations` is `sub/migrations`, not `migrations`.
+     *
+     * @return iterable<string, array{0: string, 1: string}> project and `--path` (%s = the repository)
+     */
+    public static function parentOfALink(): iterable
+    {
+        yield 'the project is the link' => ['%s/cur', '../migrations'];
+        yield 'the project is the link, down and up' => ['%s/cur', 'src/../../migrations'];
+        yield 'the project is the link, absolute path' => ['%s/cur', '%s/cur/../migrations'];
+        yield 'the link is in the path' => ['%s', 'cur/../migrations'];
+        yield 'the link is in the path, absolute' => ['%s/app', '%s/cur/../migrations'];
+    }
+
+    #[DataProvider('parentOfALink')]
+    public function testTheParentOfALinkIsNotReadFromTheText(string $project, string $path): void
+    {
+        $repo = $this->root . '/repo';
+        // A new file of sub/migrations with a name that the other directory had at the base.
+        $repeated = 'Version20260101000000';
+        mkdir($repo . '/sub/app/src', 0o777, true);
+        file_put_contents($repo . '/sub/app/src/keep', '');
+        $this->migration($repo . '/sub/migrations', self::OLD);
+        $this->migration($repo . '/migrations', self::RELEASED);
+        $this->migration($repo . '/migrations', $repeated);
+        symlink('sub/app', $repo . '/cur');
+        $this->release();
+        $this->app = str_replace('%s', $repo, $project);
+        $path      = str_replace('%s', $repo, $path);
+
+        $this->assertNothingToReport($path);
+        self::assertTrue(is_file($repo . '/sub/migrations/' . self::OLD . '.php'), '--fix leaves a released migration alone.');
+
+        $this->migration($repo . '/sub/migrations', $repeated);
+        $this->assertOutOfOrder($path, $repeated . ' sort(s) before ' . self::OLD);
+    }
+
+    /**
+     * @return iterable<string, array{0: string, 1: string}> current directory (from the repository) and project directory
+     */
+    public static function relativeProjects(): iterable
+    {
+        yield 'the parent' => ['other', '..'];
+        yield 'a subdirectory' => ['', 'app'];
+        yield 'the current directory' => ['app', '.'];
+        yield 'a sibling' => ['other', '../app'];
+    }
+
+    #[DataProvider('relativeProjects')]
+    public function testARelativeProjectDirectoryIsComparedWithItself(string $from, string $project): void
+    {
+        $repo = $this->root . '/repo';
+        // Every directory has its own migrations; the ones of the project are the oldest.
+        foreach (['', '/app', '/other'] as $directory) {
+            $this->migration($repo . $directory . '/migrations', self::RELEASED);
+        }
+        $real = realpath($repo . '/' . $from . '/' . $project) . '/migrations';
+        exec('rm ' . escapeshellarg($real . '/' . self::RELEASED . '.php'));
+        $this->migration($real, self::OLD);
+        $this->release();
+        $this->app = $project;
+        $previous  = (string) getcwd();
+        /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+        chdir($repo . '/' . $from);
+        try {
+            $this->assertNothingToReport('migrations');
+            self::assertTrue(is_file($real . '/' . self::OLD . '.php'));
+            $this->migration($real, 'Version20260101000000');
+            $this->assertOutOfOrder('migrations', 'Version20260101000000 sort(s) before ' . self::OLD);
+        } finally {
+            /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+            chdir($previous);
+        }
+    }
+
+    public function testAPathThroughADirectoryThatDoesNotExistIsEmpty(): void
+    {
+        $this->migration($this->app . '/migrations', self::RELEASED);
+        $this->release();
+
+        self::assertSame(Command::SUCCESS, $this->tester()->execute(['--path' => ['missing/../migrations']]));
+        self::assertSame(CheckMigrationVersionsCommand::EXIT_NOTHING_CHECKED, $this->tester()->execute(['--path' => ['missing/../migrations'], '--strict' => true]));
+    }
+
+    public function testAParentThatBecameALinkIsComparedWithWhereThePathLed(): void
+    {
+        // app/../migrations was migrations; both moved to `sub` and `app` is a link now: it is sub/migrations.
+        $repo = $this->root . '/repo';
+        $this->migration($repo . '/migrations', self::RELEASED);
+        file_put_contents($this->app . '/keep', '');
+        $this->release();
+        mkdir($repo . '/sub');
+        rename($this->app, $repo . '/sub/app');
+        rename($repo . '/migrations', $repo . '/sub/migrations');
+        symlink('sub/app', $repo . '/app');
+        $this->app = $repo;
+
+        $this->assertNothingToReport('app/../migrations');
+        $this->migration($repo . '/sub/migrations', self::OLD);
+        $this->assertOutOfOrder('app/../migrations', self::OLD . ' sort(s) before ' . self::RELEASED);
+        $this->assertOutOfOrder($repo . '/app/../migrations', self::OLD . ' sort(s) before ' . self::RELEASED);
+    }
+
+    /**
+     * @return iterable<string, array{0: string}> target of `migrations` at the base (%s = the repository)
+     */
+    public static function linksAtTheBase(): iterable
+    {
+        yield 'relative' => ['../db'];
+        yield 'absolute' => ['%s/db'];
+        yield 'a chain' => ['middle'];
+    }
+
+    #[DataProvider('linksAtTheBase')]
+    public function testALinkThatChangedIsComparedWithWhereItLed(string $target): void
+    {
+        $repo = $this->root . '/repo';
+        $this->migration($repo . '/db', self::RELEASED);
+        symlink('../db', $this->app . '/middle');
+        symlink(str_replace('%s', $repo, $target), $this->app . '/migrations');
+        $this->release();
+        $this->assertNothingToReport('migrations');
+
+        // A link to another place, then a directory.
+        foreach ([$repo . '/new', $this->app . '/migrations'] as $directory) {
+            exec('rm -r ' . escapeshellarg($this->app . '/migrations'));
+            clearstatcache(true);
+            $this->migration($directory, self::RELEASED);
+            if ($directory === $repo . '/new') {
+                symlink('../new', $this->app . '/migrations');
+            }
+            clearstatcache(true);
+            $this->assertNothingToReport('migrations');
+            $this->migration($directory, self::OLD);
+            $this->assertOutOfOrder('migrations', self::OLD . ' sort(s) before ' . self::RELEASED);
+        }
+    }
+
+    public function testALinkThatLedNowhereAtTheBaseHasNoMigrationsThere(): void
+    {
+        symlink('loop', $this->app . '/loop');
+        symlink('/nowhere', $this->app . '/outside');
+        $this->release();
+
+        foreach (['loop', 'outside'] as $path) {
+            exec('rm ' . escapeshellarg($this->app . '/' . $path));
+            $this->migration($this->app . '/' . $path, self::OLD);
+            clearstatcache(true);
+            $this->assertNothingToReport($path);
+        }
+    }
+
+    public function testALinkThatGitCannotReadIsReported(): void
+    {
+        symlink('../db', $this->app . '/migrations');
+        $this->migration($this->root . '/repo/db', self::RELEASED);
+        $this->release();
+        exec(sprintf('cd %s/repo && blob=$(git rev-parse HEAD:app/migrations) && rm -f ".git/objects/$(echo "$blob" | cut -c1-2)/$(echo "$blob" | cut -c3-)"', escapeshellarg($this->root)));
+
+        $this->assertNotComparable('migrations', 'Git cannot read the symbolic link "app/migrations" at "v1.0.0"');
+    }
+
+    public function testFixRefusesAMigrationThatTheBaseAlreadyHas(): void
+    {
+        // OLD was released from "db"; "migrations" was merged into it.
+        $this->mergedInto(self::OLD);
+        $this->migration($this->app . '/db', 'Version20260101000000');
+        $tester = $this->tester();
+
+        self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $tester->execute(['--fix' => true]));
+        self::assertStringContainsString('Cannot rename ' . self::OLD . ' in', $this->text($tester));
+        self::assertStringContainsString('Nothing was changed.', $this->text($tester));
+        foreach ([self::OLD, 'Version20260101000000', self::RELEASED] as $version) {
+            self::assertTrue(is_file($this->app . '/db/' . $version . '.php'));
+        }
+        $this->expectException(AssertionFailedError::class);
+        $this->expectExceptionMessage(self::OLD . ' sort(s) before ' . self::RELEASED);
+        self::assertMigrationVersionsAreMonotonic($this->app);
+    }
+
     public function testAMissingDirectoryThatHasMigrationsAtTheBaseFails(): void
     {
         $this->migration($this->app . '/migrations', self::RELEASED);
+        mkdir($this->app . '/src');
+        file_put_contents($this->app . '/src/keep', '');
         $this->release();
         rename($this->app . '/migrations', $this->app . '/moved');
 
         $this->assertNotComparable('migrations', 'does not exist, but it holds 1 migration(s) at v1.0.0');
+        // The same when only the way to it is missing.
+        mkdir($this->app . '/migrations');
+        rename($this->app . '/src', $this->app . '/gone');
+        $this->assertNotComparable('src/../migrations', 'does not exist, but it holds 1 migration(s) at v1.0.0');
         // The way out: the new path, alone.
         self::assertSame(Command::SUCCESS, $this->tester()->execute(['--path' => ['moved'], '--strict' => true]));
         self::assertMigrationVersionsAreMonotonic($this->app, ['moved']);
@@ -369,6 +557,35 @@ final class CheckVersionsDirectoryTest extends TestCase
         }
         self::assertStringContainsString(self::OLD . ' sort(s) before ' . self::RELEASED, (string) $message);
         exec('rm ' . escapeshellarg($directory . '/' . self::OLD . '.php'));
+    }
+
+    /**
+     * The command (also with --strict and --fix) and the PHPUnit helper pass.
+     */
+    private function assertNothingToReport(string $path): void
+    {
+        foreach ([[], ['--strict' => true], ['--fix' => true]] as $options) {
+            $tester = $this->tester();
+            self::assertSame(Command::SUCCESS, $tester->execute(['--path' => [$path]] + $options), $tester->getDisplay());
+            self::assertStringNotContainsString('Renamed', $tester->getDisplay());
+        }
+        self::assertMigrationVersionsAreMonotonic($this->app, [$path]);
+    }
+
+    /**
+     * The command exits 1 and the PHPUnit helper fails with the message.
+     */
+    private function assertOutOfOrder(string $path, string $expected): void
+    {
+        $tester = $this->tester();
+        self::assertSame(Command::FAILURE, $tester->execute(['--path' => [$path]]), $tester->getDisplay());
+        $message = null;
+        try {
+            self::assertMigrationVersionsAreMonotonic($this->app, [$path]);
+        } catch (AssertionFailedError $e) {
+            $message = $e->getMessage();
+        }
+        self::assertStringContainsString($expected, (string) $message);
     }
 
     /**

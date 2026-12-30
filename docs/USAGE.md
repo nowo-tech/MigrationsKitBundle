@@ -590,7 +590,7 @@ A directory that cannot be compared is also **2**, and the PHPUnit helper ends i
 | Migrations directory | Result |
 |----------------------|--------|
 | relative, or absolute inside the repository | the same check |
-| symbolic link to a directory inside the repository | compared with the real directory, and with the path of the link if the base had a directory there |
+| symbolic link to a directory inside the repository | compared with the real directory, and with the place where the path led at the base (the links of the base are followed) |
 | outside the repository, or a symbolic link that leads outside | **2**: git has nothing to compare it with |
 | exists but cannot be read, or a broken symbolic link | **2** |
 | missing in the working tree, with migrations at the base | **2**: if you moved it, give the new path; if you removed it, take it out of the list |
@@ -605,9 +605,7 @@ every migration counts as added and none is out of order (exit 0, also with `--s
 directory, but it also happens:
 
 - after a move, when you give the new path: until a tag has the new path;
-- when the directory is inside a git submodule or another nested repository: run the gate in that repository;
-- when the path was a symbolic link at the base and now is a directory, or a link to another place;
-- with a chain of links (`a -> b -> c`), for what the base had at the middle one (`b`): only `a` and `c` are looked up.
+- when the directory is inside a git submodule or another nested repository: run the gate in that repository.
 
 "Added since the base" is per directory: a migration that you move from one directory to another is an added one in the
 second, and `--fix` can rename it. Do not use `--fix` on it if it is already applied somewhere.
@@ -615,8 +613,10 @@ second, and `--fix` can rename it. Do not use `--fix` on it if it is already app
 **`GIT_DIR` and `GIT_WORK_TREE`.** Git sets `GIT_DIR` in the hooks and in `git rebase --exec` of a linked worktree, and
 then takes the project directory for the root of the repository. When these variables do not match the repository of the
 project, the gate exits **2**: run it with `env -u GIT_DIR -u GIT_WORK_TREE php bin/console …`. If you set both on
-purpose, for a repository that git does not find by itself, they are used as they are. `GIT_DIR` alone works in that case
-only when the project is the root of the repository: set `GIT_WORK_TREE` too.
+purpose, for a repository that git does not find by itself, they are used as they are. `GIT_DIR` alone is refused
+when the project is inside another repository. **When git finds no repository by itself (or refuses it because of its
+owner), `GIT_DIR` is set alone and the project is in a subdirectory, the gate passes without comparing anything**, also
+with `--strict`: always set `GIT_WORK_TREE` too.
 
 `1` and `2` win over `3`. In PHP, `fix()` / `fixAll()` throw `Versions\FixFailedException` (a `RuntimeException`);
 its `$rollbackIncomplete` is the same distinction as 2 / 4.
@@ -624,8 +624,10 @@ its `$rollbackIncomplete` is the same distinction as 2 / 4.
 `--fix` is the safe generator step: right after
 `make:migration` / `doctrine:migrations:generate`, it renames each **new** out-of-order migration (file and class name)
 to the next version after every existing one (`now`, or the newest version + 1 second when that is in the future). It
-never touches the migrations that the directory has at the base ref; do not run it on migrations already applied somewhere. It is all or nothing
-across files and directories: every renamed copy is written next to its target and checked first, and any failure
+never touches a migration that the base ref has, neither where the path leads now nor where it led then: if one of them
+is out of order (a directory merged into another one through a symbolic link), it exits 2 and renames nothing. Do not
+run it on migrations already applied somewhere. It is all or nothing across
+files and directories: every renamed copy is written next to its target and checked first, and any failure
 leaves every original byte-identical (an incomplete rollback is reported as such, with the files to look at; a source
 that cannot be written back keeps its renamed copy, and the rollback removes only the files this run itself staged,
 never one with the same name and bytes that a concurrent run published). It

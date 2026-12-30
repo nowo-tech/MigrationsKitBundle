@@ -75,11 +75,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     `rebase --exec` of a linked worktree): it now exits **2** and says how to unset them. Both variables set on purpose
     for another repository still work;
   - the list of directories is empty (`paths: []`): it now exits **2**.
+- `check-versions`: a `..` after a symbolic link in the path (`current/../migrations`) is followed like the file system
+  does. Before, the base was read from the text of the path, which can be another directory: the gate could reject a
+  repository where nothing had changed.
+- `check-versions --fix` refuses (exit 2, nothing renamed) to rename a migration that the base already has in the directory
+  where the path leads now. `MonotonicVersionsReport::$released` lists these migrations.
 - `check-versions`: a directory whose name starts with `-` or `:` is compared. Before, git took the name for an option or
   a pattern.
 
 ### Added
 
+- `GitMigrationFiles::everywhereAtRef()`: the migrations that a ref has where a path leads now and where it led then.
 - `GitMigrationFiles::isShallow()` and `MonotonicVersionsChecker::isShallowClone()`: whether the checkout is a shallow
   clone.
 

@@ -88,6 +88,8 @@ These cases used to pass without a real comparison, in the command and in the PH
 | Directory outside the repository, directly or through a symbolic link | **2** | Run the gate in the repository that holds the migrations, and take the path out here |
 | Directory without read permission, or broken symbolic link in the path | **2** | Fix the permissions or the link |
 | `GIT_DIR` / `GIT_WORK_TREE` that do not match the repository of the project, for example in a hook of a linked worktree | **2** | Run the gate with `env -u GIT_DIR -u GIT_WORK_TREE` |
+| `GIT_DIR` alone, set on purpose for a separate repository, when the project is inside another repository. **This worked in 2.9.1** | **2** | Set `GIT_WORK_TREE` too |
+| `--fix` with an out-of-order migration that the base already has in the directory where the path leads now (a directory merged into another one through a symbolic link) | **2**, nothing renamed | Check by hand what the databases have run |
 | Empty list of directories (`paths: []`) | **2** | List the directories, or remove the step |
 | Directory missing, but the base (latest tag or `--base`) has migrations in it | **2** | See below |
 

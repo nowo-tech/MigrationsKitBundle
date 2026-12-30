@@ -320,6 +320,12 @@ final class CheckVersionsGitFailureTest extends TestCase
         $this->setGitEnvironment('%s/separate.git', '%s/repo');
         self::assertSame(Command::FAILURE, $this->tester($repo)->execute([]));
 
+        // GIT_DIR alone would name another repository with the same root: both are needed.
+        $this->setGitEnvironment('%s/separate.git', false);
+        $tester = $this->tester($repo);
+        self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $tester->execute([]));
+        self::assertStringContainsString('If you set GIT_DIR on purpose for a separate repository, set both.', $this->text($tester));
+
         // Variables that git cannot use are still reported with its message.
         $this->setGitEnvironment('%s/nowhere.git', '%s/repo');
         $this->assertGitFailure($repo);

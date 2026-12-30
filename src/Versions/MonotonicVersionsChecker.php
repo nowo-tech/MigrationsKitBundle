@@ -10,7 +10,9 @@ use RuntimeException;
 use Throwable;
 
 use function array_column;
+use function array_intersect;
 use function array_unique;
+use function array_values;
 use function basename;
 use function bin2hex;
 use function chgrp;
@@ -124,7 +126,9 @@ final readonly class MonotonicVersionsChecker
             if ($before !== [] && !is_dir($this->files->absolute($path))) {
                 throw new RuntimeException(sprintf('The migrations directory "%s" does not exist, but it holds %d migration(s) at %s: nothing can be compared. If it was moved or removed on purpose, use its new path in --path, in nowo_migrations_kit.monotonic_versions.paths or in the PHPUnit helper (or take it out of the list).', $path, count($before), $ref));
             }
-            $reports[] = new MonotonicVersionsReport($path, $ref, MigrationVersions::max($before), MigrationVersions::added($before, $now), MigrationVersions::violations($before, $now));
+            $violations = MigrationVersions::violations($before, $now);
+            $released   = $violations === [] ? [] : array_values(array_intersect($violations, $this->files->everywhereAtRef($ref, $path)));
+            $reports[]  = new MonotonicVersionsReport($path, $ref, MigrationVersions::max($before), MigrationVersions::added($before, $now), $violations, $released);
         }
 
         return $reports;
@@ -254,6 +258,9 @@ final readonly class MonotonicVersionsChecker
         foreach ($reports as $report) {
             $map = [];
             $dir = $this->files->absolute($report->path);
+            if ($report->released !== []) {
+                throw new FixFailedException(sprintf('Cannot rename %s in "%s": %s already has it in the directory where this path leads now, so it may be applied somewhere. Nothing was changed. Check by hand what the databases have run.', implode(', ', $report->released), $dir, $report->base));
+            }
             // The same directory spelled differently (`migrations`, `./migrations`, a symlink) is one key (PF-I2).
             $key      = (@realpath($dir) ?: $dir) . '/';
             $existing = $this->files->current($report->path);
