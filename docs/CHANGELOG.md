@@ -85,7 +85,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- `GitMigrationFiles::everywhereAtRef()`: the migrations that a ref has where a path leads now and where it led then.
+- `GitMigrationFiles::everywhereAtRef()`: the migrations that a ref has where a path leads now and where it led then. A
+  class that extends `GitMigrationFiles` and replaces only `atRef()` must replace this method too.
 - `GitMigrationFiles::isShallow()` and `MonotonicVersionsChecker::isShallowClone()`: whether the checkout is a shallow
   clone.
 

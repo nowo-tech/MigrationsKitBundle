@@ -595,6 +595,7 @@ A directory that cannot be compared is also **2**, and the PHPUnit helper ends i
 | exists but cannot be read, or a broken symbolic link | **2** |
 | missing in the working tree, with migrations at the base | **2**: if you moved it, give the new path; if you removed it, take it out of the list |
 | missing in both | printed as `EMPTY`: 0, or 3 with `--strict` |
+| through a directory that does not exist (`var/../migrations` without `var/`, as in a clean checkout) | a path without migrations, also `EMPTY`: 0, or 3 with `--strict`. Write the real path (`migrations`) |
 
 An empty list of directories is **2** too: there is nothing to check.
 

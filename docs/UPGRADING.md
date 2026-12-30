@@ -97,6 +97,10 @@ These cases used to pass without a real comparison, in the command and in the PH
 `--path` or the helper's `$paths`, or take the old one out of the list. The gate does not look at a path that is not
 listed. If a branch is older than `--base` and does not have the directory yet, update the branch.
 
+**The project or its migrations directory is a symbolic link, and its target changed since the tag?** The check can fail
+although no migration changed, and `--fix` refuses to rename. Check what the databases have run; then use
+`--base=<commit after the change>` until the next tag.
+
 **Sparse checkout:** a migrations directory that the checkout leaves out is missing in the working tree, so the gate
 exits 2. Add it to the sparse checkout (`git sparse-checkout add <directory>`; `sparse-checkout` in `actions/checkout`).
 

@@ -80,8 +80,10 @@ final class CheckVersionsGitFailureTest extends TestCase
     {
         mkdir($this->root . '/plain/migrations', 0o777, true);
 
+        // The text is git's own: translated, and with another case in old versions.
+        $this->setEnv('LC_ALL', 'C');
         $message = $this->assertGitFailure($this->root . '/plain');
-        self::assertStringContainsString('not a git repository', $message);
+        self::assertStringContainsStringIgnoringCase('not a git repository', $message);
         self::assertStringNotContainsString('Hint', $message);
     }
 
