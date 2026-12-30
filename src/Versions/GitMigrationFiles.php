@@ -9,13 +9,19 @@ use RuntimeException;
 use function array_filter;
 use function array_map;
 use function array_values;
+use function dirname;
 use function explode;
 use function fclose;
+use function file_exists;
+use function file_get_contents;
 use function is_dir;
+use function is_file;
 use function is_resource;
 use function ltrim;
+use function preg_match;
 use function proc_close;
 use function proc_open;
+use function realpath;
 use function rtrim;
 use function scandir;
 use function sort;
@@ -46,12 +52,38 @@ readonly class GitMigrationFiles
 
     /**
      * The latest tag reachable from HEAD (`git describe --tags --abbrev=0`), or null when there is none.
+     *
+     * `git describe` fails the same way for "no tag" and for "no repository", and its message is translated, so null
+     * is returned only when git can read HEAD and lists no tag reachable from it.
+     *
+     * @throws RuntimeException when git cannot read the repository (none, no commit yet, git not installed...)
      */
     public function latestTag(): ?string
     {
-        [$code, $out] = $this->git(['describe', '--tags', '--abbrev=0']);
+        [$code, $out, $describeError] = $this->git(['describe', '--tags', '--abbrev=0']);
+        if ($code === 0) {
+            return trim($out);
+        }
+        [$code, , $error] = $this->git(['rev-parse', '--verify', 'HEAD^{commit}']);
+        if ($code !== 0) {
+            throw new RuntimeException(sprintf('Git cannot read the last commit (HEAD) in "%s": %s%s', $this->projectDir, trim($error), $this->brokenLinkHint()));
+        }
+        [$code, $out, $error] = $this->git(['tag', '--merged', 'HEAD']);
+        if ($code !== 0 || trim($out) !== '') {
+            throw new RuntimeException(sprintf('Git cannot read the latest tag in "%s": %s', $this->projectDir, trim($code !== 0 ? $error : $describeError)));
+        }
 
-        return $code === 0 && trim($out) !== '' ? trim($out) : null;
+        return null;
+    }
+
+    /**
+     * Whether the repository is a shallow clone, so that older commits and their tags may be missing.
+     */
+    public function isShallow(): bool
+    {
+        [$code, $out] = $this->git(['rev-parse', '--is-shallow-repository']);
+
+        return $code === 0 && trim($out) === 'true';
     }
 
     /**
@@ -80,7 +112,7 @@ readonly class GitMigrationFiles
     {
         [$code, , $error] = $this->git(['rev-parse', '--verify', '--quiet', $ref . '^{commit}']);
         if ($code !== 0) {
-            throw new RuntimeException(sprintf('Unknown git ref "%s"%s.', $ref, trim($error) !== '' ? ': ' . trim($error) : ''));
+            throw new RuntimeException(sprintf('Unknown git ref "%s"%s.%s', $ref, trim($error) !== '' ? ': ' . trim($error) : '', $this->brokenLinkHint()));
         }
         $relative             = $this->relative($path);
         [$code, $out, $error] = $this->git(['ls-tree', '--name-only', $ref, $relative === '' ? '.' : $relative . '/']);
@@ -127,6 +159,29 @@ readonly class GitMigrationFiles
     }
 
     /**
+     * Explains a `.git` file (linked worktree, submodule) of the project or a parent directory whose target is missing,
+     * typically because only the worktree is mounted in a container. Empty when that is not the case.
+     */
+    private function brokenLinkHint(): string
+    {
+        $dir = realpath($this->projectDir);
+        while ($dir !== false && !file_exists($dir . '/.git')) {
+            $dir = dirname($dir) === $dir ? false : dirname($dir);
+        }
+        $link = $dir !== false && is_file($dir . '/.git') ? (string) @file_get_contents($dir . '/.git') : '';
+        if (!str_starts_with($link, 'gitdir: ')) {
+            return '';
+        }
+        $target = rtrim(substr($link, strlen('gitdir: ')), "\r\n");
+        // A relative target starts at the directory of the `.git` file.
+        if (file_exists(preg_match('~^(/|[A-Za-z]:)~', $target) === 1 ? $target : $dir . '/' . $target)) {
+            return '';
+        }
+
+        return sprintf(' Hint: "%s/.git" points to "%s", which does not exist. A linked worktree needs the main repository too: in a container, mount it as well, at the path the worktree expects.', $dir, $target);
+    }
+
+    /**
      * @param list<string> $arguments
      *
      * @return array{0: int, 1: string, 2: string} exit code, stdout, stderr
@@ -142,7 +197,10 @@ readonly class GitMigrationFiles
         fclose($pipes[1]);
         fclose($pipes[2]);
 
-        return [proc_close($process), $out, $error];
+        $code = proc_close($process);
+
+        // Depending on the platform a missing binary is only seen here: exit code 127 and no output.
+        return [$code, $out, $code === 127 && trim($error) === '' ? 'git could not be started' : $error];
     }
 
     /**
@@ -155,8 +213,10 @@ readonly class GitMigrationFiles
      */
     protected function open(array $arguments, ?array &$pipes)
     {
+        // Silenced: a missing binary raises a warning, which a debug error handler would turn into an exception of its
+        // own; the caller reports it instead.
         // Console command / test helper only (never in a request); git returns promptly on a local repository.
         // @phpstan-ignore frankenphp.classic.noUnlimitedIoTimeout
-        return proc_open(['git', '-C', $this->projectDir, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
+        return @proc_open(['git', '-C', $this->projectDir, ...$arguments], [1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes);
     }
 }

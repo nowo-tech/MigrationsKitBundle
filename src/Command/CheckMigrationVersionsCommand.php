@@ -42,8 +42,12 @@ use function sprintf;
           <info>php %command.full_name% --strict</info>                distinct exit codes for "nothing compared" and "rollback incomplete"
 
         Exit 0 when every added migration sorts after the base (or there is no tag yet), 1 on any out-of-order migration,
-        2 when git or the base ref cannot be read or --fix cannot rename. --fix renames only migrations added since the
-        base (file and class name), all or nothing: run it before they are pushed or applied anywhere.
+        2 when git or the base ref cannot be read or --fix cannot rename. "Git cannot be read" includes a directory
+        without repository, a repository without commits, git not installed, and a linked worktree whose main repository
+        is not there. In a shallow clone the tags may be missing: fetch them, or there is nothing to compare.
+
+        --fix renames only migrations added since the base (file and class name), all or nothing: run it before they are
+        pushed or applied anywhere.
 
         With --strict: 3 instead of 0 when nothing was compared (no base ref, or a directory with no migration at the
         base nor in the working tree: a misspelt path?), and 4 instead of 2 when --fix failed and its rollback was
@@ -93,7 +97,8 @@ final class CheckMigrationVersionsCommand extends Command
             return self::EXIT_MISCONFIGURED;
         }
         if ($reports === []) {
-            $io->note('No base ref (no tag yet and no --base): nothing to compare.');
+            $io->note('No base ref (no tag yet and no --base): nothing to compare.'
+                . ($this->checker->isShallowClone() ? ' This is a shallow clone, so the tags may be missing from the checkout: fetch them with "git fetch --unshallow --tags" (actions/checkout: "fetch-depth: 0").' : ''));
 
             return $strict ? self::EXIT_NOTHING_CHECKED : Command::SUCCESS;
         }

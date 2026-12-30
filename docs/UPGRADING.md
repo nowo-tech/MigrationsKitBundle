@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+  - [`check-versions` fails when git cannot read the repository (new failure possible)](#check-versions-fails-when-git-cannot-read-the-repository-new-failure-possible)
 - [To 2.9.1](#to-291)
 - [To 2.9.0](#to-290)
   - [The key-collation gate now checks the own default of the tables too (new failure possible)](#the-key-collation-gate-now-checks-the-own-default-of-the-tables-too-new-failure-possible)
@@ -51,6 +52,30 @@
 - [Upgrading to 1.0.0](#upgrading-to-100)
 
 ## Unreleased
+
+### `check-versions` fails when git cannot read the repository (new failure possible)
+
+`nowo:migrations:check-versions` without `--base` used to exit 0 when git could not read the repository. It now exits
+**2**, with and without `--strict`. The PHPUnit helper `MonotonicMigrationVersionsTrait` used to pass in the same
+cases; the test now ends in error.
+
+**So a pipeline without a readable repository used to pass and now fails.** It was not checking anything before. Read
+the error, which includes git's message, and fix the cause:
+
+| Cause | What to do |
+|-------|------------|
+| The directory has no repository (for example `.git` is not copied into the image) | Run the gate where the checkout is, or mount `.git` too |
+| Only a linked worktree is mounted in the container | Mount the main repository too, at the path written in the worktree's `.git` file |
+| "dubious ownership" | Run as the owner of the files, or `git config --global --add safe.directory <path>` |
+| git is not installed | Install git in the image that runs the gate |
+| The repository has no commit | Make the first commit, or do not run the gate yet |
+
+If the gate cannot have a repository in some environment, do not run it there: remove the step, or skip the test in
+your own code before you call the helper.
+
+Nothing changes when the repository is readable and has no tag: exit 0 with a note (3 with `--strict`). If the note says
+that the clone is shallow, fetch the tags (`git fetch --unshallow --tags`, or `fetch-depth: 0` with
+`actions/checkout`): until then the gate compares nothing.
 
 ## To 2.9.1
 

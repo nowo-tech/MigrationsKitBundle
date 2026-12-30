@@ -38,7 +38,7 @@
 | `Test/ExactKeyColumnsTestCase.php` | Per-bundle REQ-SEC-006 test case | FR-KEY-001 |
 | `Test/MonotonicMigrationVersionsTrait.php` | Kernel-free PHPUnit helper | FR-VER-001 |
 | `Versions/FixFailedException.php` | `--fix` failure (atomic rename) | FR-VER-001 |
-| `Versions/GitMigrationFiles.php` | Versions in the tree and at a git ref (bounded process) | FR-VER-001, FR-WORKER-001 |
+| `Versions/GitMigrationFiles.php` | Versions in the tree and at a git ref, latest tag, shallow clone (bounded process); a git failure is never "no tag" | FR-VER-001, FR-WORKER-001 |
 | `Versions/MigrationVersions.php` | Version ordering rules | FR-VER-001 |
 | `Versions/MonotonicVersionsChecker.php` | Monotonic versions check + fix | FR-VER-001, FR-WORKER-001 |
 | `Versions/MonotonicVersionsReport.php` | Per-directory result | FR-VER-001 |

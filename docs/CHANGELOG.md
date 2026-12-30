@@ -51,6 +51,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `nowo:migrations:check-versions` without `--base` exits **2** when git cannot read the repository, as its help says.
+  It used to print "nothing to compare" and exit 0 (3 with `--strict`), so the gate passed without checking anything.
+  This happened in a directory without repository, in a repository without commits or owned by another user ("dubious
+  ownership"), without git installed, and in a linked worktree whose main repository is not there (for example, only
+  the worktree is mounted in a container). The error names the project directory and gives git's own message. The
+  PHPUnit helper `MonotonicMigrationVersionsTrait` passed in the same cases; now the test ends in error. **A pipeline
+  that was green for this reason will fail**: see `docs/UPGRADING.md`.
+- When git is not installed, the error is always "git could not be started" with exit 2. Before, `--base` could give an
+  empty reason, or an uncaught exception in debug mode.
+
+### Changed
+
+- The same errors, also with `--base`, add a hint when a `.git` file points to a directory that does not exist: a
+  linked worktree needs the main repository mounted too.
+- "No tag yet" is still a note with exit 0 (3 with `--strict`). In a shallow clone the note now adds that the tags may
+  be missing from the checkout, and how to fetch them.
+
 ### Documentation
 
 - **Runtime settings (REQ-RUNTIME-004).** `docs/CONFIGURATION.md` documents that no option is DB-capable: every option configures a console CI gate or a container-time connection, so all are env-only. Documentation only; no code, no behaviour change.

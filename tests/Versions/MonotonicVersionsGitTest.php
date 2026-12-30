@@ -69,7 +69,7 @@ final class MonotonicVersionsGitTest extends TestCase
     {
         $empty = sys_get_temp_dir() . '/nowo-mk-versions-empty-' . uniqid();
         mkdir($empty);
-        exec(sprintf('git -C %s init -q', escapeshellarg($empty)));
+        exec(sprintf('git -C %1$s init -q && git -C %1$s -c user.name=Dev -c user.email=dev@example.com -c commit.gpgsign=false commit -q --allow-empty -m first', escapeshellarg($empty)));
         self::assertSame([], (new MonotonicVersionsChecker(new GitMigrationFiles($empty)))->check());
         self::assertSame(Command::SUCCESS, $this->tester($empty)->execute([]));
         self::assertMigrationVersionsAreMonotonic($empty);
@@ -212,6 +212,17 @@ final class MonotonicVersionsGitTest extends TestCase
         $this->expectExceptionMessage('Unknown git ref "HEAD": git could not be started');
 
         (new UnstartableGitMigrationFiles($this->repo))->atRef('HEAD', 'migrations');
+    }
+
+    public function testGitThatCannotBeStartedIsNotTakenForNoTagYet(): void
+    {
+        $files = new UnstartableGitMigrationFiles($this->repo);
+        self::assertFalse($files->isShallow());
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage(sprintf('Git cannot read the last commit (HEAD) in "%s": git could not be started', $this->repo));
+
+        $files->latestTag();
     }
 
     private function tester(?string $dir = null): CommandTester

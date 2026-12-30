@@ -100,7 +100,7 @@ final readonly class MonotonicVersionsChecker
      * @param list<string>|null $paths null = the configured directories
      * @param string|null $base null = the configured base, else the latest tag
      *
-     * @throws RuntimeException when the base ref cannot be read
+     * @throws RuntimeException when git cannot read the repository or the base ref
      *
      * @return list<MonotonicVersionsReport> empty when there is no base (no tag yet)
      */
@@ -118,6 +118,14 @@ final readonly class MonotonicVersionsChecker
         }
 
         return $reports;
+    }
+
+    /**
+     * Whether the checkout is a shallow clone: then "no tag" may only mean that the tags were not fetched.
+     */
+    public function isShallowClone(): bool
+    {
+        return $this->files->isShallow();
     }
 
     /**

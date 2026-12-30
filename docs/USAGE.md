@@ -580,6 +580,11 @@ With **`--strict`** (since 2.8) the cases that share a code are told apart; the 
 | 3 | — | nothing compared: no base ref (no tag, no `--base`), or a directory with no migration at the base nor in the working tree (printed as `EMPTY <path>`: a misspelt path?) |
 | 4 | — (2) | `--fix` failed and its rollback is **incomplete**: the error says ROLLBACK INCOMPLETE and lists the files to look at |
 
+"Git cannot be read" (**2**) includes a directory without repository, a repository without commits or owned by another
+user, and git not installed. The error gives git's own message. It also covers a linked worktree mounted alone in a
+container: its `.git` is a file that points to the main repository, so mount that one too, at the same path. "No tag"
+means that git reads the repository and no tag is reachable from `HEAD`.
+
 `1` and `2` win over `3`. In PHP, `fix()` / `fixAll()` throw `Versions\FixFailedException` (a `RuntimeException`);
 its `$rollbackIncomplete` is the same distinction as 2 / 4.
 
@@ -629,8 +634,10 @@ final class MigrationVersionsTest extends TestCase
 }
 ```
 
-CI checkouts need the tags (`fetch-depth: 0` / `fetch-tags: true` with `actions/checkout`), else there is no base and
-the gate passes with a note.
+When git cannot read the repository the test ends in error, with the same message as the command.
+
+CI checkouts need the history and the tags (`fetch-depth: 0` with `actions/checkout`), else there is no base and the gate
+passes with a note. In a shallow clone the note says so, and `git fetch --unshallow --tags` gets them.
 
 ## Multiple connections
 
