@@ -30,7 +30,6 @@ build:
       - command: composer test-coverage
         environment:
           XDEBUG_MODE: coverage
-          COMPOSER_PROCESS_TIMEOUT: 900
         coverage:
           file: coverage.xml
           format: clover
