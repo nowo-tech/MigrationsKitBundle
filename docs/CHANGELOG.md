@@ -51,6 +51,54 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- `nowo:migrations:check-versions` without `--base` exits **2** when git cannot read the repository, as its help says.
+  It used to print "nothing to compare" and exit 0 (3 with `--strict`), so the gate passed without checking anything.
+  This happened in a directory without repository, in a repository without commits or owned by another user ("dubious
+  ownership"), without git installed, and in a linked worktree whose main repository is not there (for example, only
+  the worktree is mounted in a container). The error names the project directory and gives git's own message. The
+  PHPUnit helper `MonotonicMigrationVersionsTrait` passed in the same cases; now the test ends in error. **A pipeline
+  that was green for this reason will fail**: see `docs/UPGRADING.md`.
+- When git is not installed, the error is always "git could not be started" with exit 2. Before, `--base` could give an
+  empty reason, or an uncaught exception in debug mode.
+- `check-versions` (with and without `--base`) and the PHPUnit helper no longer pass without a real comparison when:
+  - the path of the migrations directory has non-ASCII characters (`migraciónes`), or is a symbolic link to a directory
+    of the repository, or is an absolute path inside the repository but outside the project: the migrations of the base
+    were not found, so an out-of-order migration passed. They are now compared, and it exits **1**;
+  - the directory is outside the repository, directly or through a symbolic link: it now exits **2**;
+  - the directory cannot be read, or is a broken symbolic link: it now exits **2** (it was "0 migration(s) added");
+  - the directory does not exist but the base has migrations in it: it now exits **2** and asks for the new path. A path
+    that exists on neither side is still `EMPTY` (0, or 3 with `--strict`);
+  - a parent directory of the path is a broken symbolic link, or a link to itself: it now exits **2**;
+  - `GIT_DIR` / `GIT_WORK_TREE` do not match the repository of the project (git sets `GIT_DIR` in the hooks and in
+    `rebase --exec` of a linked worktree): it now exits **2** and says how to unset them. Both variables set on purpose
+    for another repository still work;
+  - the list of directories is empty (`paths: []`): it now exits **2**.
+- `check-versions`: a `..` after a symbolic link in the path (`current/../migrations`) is followed like the file system
+  does. Before, the base was read from the text of the path, which can be another directory: the gate could reject a
+  repository where nothing had changed.
+- `check-versions` and the PHPUnit helper: a relative project directory is resolved in the same way on a thread-safe PHP
+  (FrankenPHP), also after a `chdir()`. It is made absolute once, and the messages show the absolute directory.
+- `check-versions --fix` refuses (exit 2, nothing renamed) to rename a migration that the base already has in the directory
+  where the path leads now. `MonotonicVersionsReport::$released` lists these migrations.
+- `check-versions`: a directory whose name starts with `-` or `:` is compared. Before, git took the name for an option or
+  a pattern.
+
+### Added
+
+- `GitMigrationFiles::everywhereAtRef()`: the migrations that a ref has where a path leads now and where it led then. A
+  class that extends `GitMigrationFiles` and replaces only `atRef()` must replace this method too.
+- `GitMigrationFiles::isShallow()` and `MonotonicVersionsChecker::isShallowClone()`: whether the checkout is a shallow
+  clone.
+
+### Changed
+
+- The same errors, also with `--base`, add a hint when a `.git` file points to a directory that does not exist: a
+  linked worktree needs the main repository mounted too.
+- "No tag yet" is still a note with exit 0 (3 with `--strict`). In a shallow clone the note now adds that the tags may
+  be missing from the checkout, and how to fetch them.
+
 ### Documentation
 
 - **Runtime settings (REQ-RUNTIME-004).** `docs/CONFIGURATION.md` documents that no option is DB-capable: every option configures a console CI gate or a container-time connection, so all are env-only. Documentation only; no code, no behaviour change.

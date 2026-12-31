@@ -567,7 +567,7 @@ php bin/console nowo:migrations:check-versions --strict         # exit 3 when no
 ```
 
 Exit **0** when every added migration sorts after the base (or there is no tag yet), **1** on an out-of-order
-migration, **2** when git or the base ref cannot be read, or when `--fix` cannot finish (it then renames nothing, unless the
+migration, **2** when git or the base ref cannot be read, when a migrations directory cannot be compared, or when `--fix` cannot finish (it then renames nothing, unless the
 error says **ROLLBACK INCOMPLETE**).
 
 With **`--strict`** (since 2.8) the cases that share a code are told apart; the default codes do not change:
@@ -576,9 +576,48 @@ With **`--strict`** (since 2.8) the cases that share a code are told apart; the 
 |------|--------------------|-----------------|
 | 0 | every added migration sorts after the base, or there is nothing to compare | every directory compared, all in order (or `--fix` renamed them all) |
 | 1 | an out-of-order migration (without `--fix`) | same |
-| 2 | git / the base ref cannot be read, or `--fix` failed and **nothing was changed** | same |
+| 2 | git / the base ref cannot be read, a migrations directory cannot be compared, or `--fix` failed and **nothing was changed** | same |
 | 3 | — | nothing compared: no base ref (no tag, no `--base`), or a directory with no migration at the base nor in the working tree (printed as `EMPTY <path>`: a misspelt path?) |
 | 4 | — (2) | `--fix` failed and its rollback is **incomplete**: the error says ROLLBACK INCOMPLETE and lists the files to look at |
+
+"Git cannot be read" (**2**) includes a directory without repository, a repository without commits or owned by another
+user, and git not installed. The error gives git's own message. It also covers a linked worktree mounted alone in a
+container: its `.git` is a file that points to the main repository, so mount that one too, at the same path. "No tag"
+means that git reads the repository and no tag is reachable from `HEAD`.
+
+A directory that cannot be compared is also **2**, and the PHPUnit helper ends in error (since 2.9.2):
+
+| Migrations directory | Result |
+|----------------------|--------|
+| relative, or absolute inside the repository | the same check |
+| symbolic link to a directory inside the repository | compared with the real directory, and with the place where the path led at the base (the links of the base are followed) |
+| outside the repository, or a symbolic link that leads outside | **2**: git has nothing to compare it with |
+| exists but cannot be read, or a broken symbolic link | **2** |
+| missing in the working tree, with migrations at the base | **2**: if you moved it, give the new path; if you removed it, take it out of the list |
+| missing in both | printed as `EMPTY`: 0, or 3 with `--strict` |
+| through a directory that does not exist (`var/../migrations` without `var/`, as in a clean checkout) | a path without migrations, also `EMPTY`: 0, or 3 with `--strict`. Write the real path (`migrations`) |
+
+An empty list of directories is **2** too: there is nothing to check.
+
+The gate runs the `git` of the machine and is tested with git 2.18 and later.
+
+**Not covered.** The migrations of the base are looked up at the path of the directory. When the base has none there,
+every migration counts as added and none is out of order (exit 0, also with `--strict`). This is right for a new
+directory, but it also happens:
+
+- after a move, when you give the new path: until a tag has the new path;
+- when the directory is inside a git submodule or another nested repository: run the gate in that repository.
+
+"Added since the base" is per directory: a migration that you move from one directory to another is an added one in the
+second, and `--fix` can rename it. Do not use `--fix` on it if it is already applied somewhere.
+
+**`GIT_DIR` and `GIT_WORK_TREE`.** Git sets `GIT_DIR` in the hooks and in `git rebase --exec` of a linked worktree, and
+then takes the project directory for the root of the repository. When these variables do not match the repository of the
+project, the gate exits **2**: run it with `env -u GIT_DIR -u GIT_WORK_TREE php bin/console …`. If you set both on
+purpose, for a repository that git does not find by itself, they are used as they are. `GIT_DIR` alone is refused
+when the project is inside another repository. **When git finds no repository by itself (or refuses it because of its
+owner), `GIT_DIR` is set alone and the project is in a subdirectory, the gate passes without comparing anything**, also
+with `--strict`: always set `GIT_WORK_TREE` too.
 
 `1` and `2` win over `3`. In PHP, `fix()` / `fixAll()` throw `Versions\FixFailedException` (a `RuntimeException`);
 its `$rollbackIncomplete` is the same distinction as 2 / 4.
@@ -586,8 +625,10 @@ its `$rollbackIncomplete` is the same distinction as 2 / 4.
 `--fix` is the safe generator step: right after
 `make:migration` / `doctrine:migrations:generate`, it renames each **new** out-of-order migration (file and class name)
 to the next version after every existing one (`now`, or the newest version + 1 second when that is in the future). It
-never touches migrations of the base ref; do not run it on migrations already applied somewhere. It is all or nothing
-across files and directories: every renamed copy is written next to its target and checked first, and any failure
+never touches a migration that the base ref has, neither where the path leads now nor where it led then: if one of them
+is out of order (a directory merged into another one through a symbolic link), it exits 2 and renames nothing. Do not
+run it on migrations already applied somewhere. It is all or nothing across
+files and directories: every renamed copy is written next to its target and checked first, and any failure
 leaves every original byte-identical (an incomplete rollback is reported as such, with the files to look at; a source
 that cannot be written back keeps its renamed copy, and the rollback removes only the files this run itself staged,
 never one with the same name and bytes that a concurrent run published). It
@@ -629,8 +670,10 @@ final class MigrationVersionsTest extends TestCase
 }
 ```
 
-CI checkouts need the tags (`fetch-depth: 0` / `fetch-tags: true` with `actions/checkout`), else there is no base and
-the gate passes with a note.
+When git cannot read the repository, or a directory cannot be compared, the test ends in error, with the same message as the command.
+
+CI checkouts need the history and the tags (`fetch-depth: 0` with `actions/checkout`), else there is no base and the gate
+passes with a note. In a shallow clone the note says so, and `git fetch --unshallow --tags` gets them.
 
 ## Multiple connections
 
@@ -832,7 +875,7 @@ The bundle dispatches no events and exposes no SPI interfaces; none are needed f
 
 **Known limitations**
 
-- Git access for the versions gate goes through the final class `GitMigrationFiles` (runs `git`); there is no interface
+- Git access for the versions gate goes through the class `GitMigrationFiles` (runs `git`); there is no interface
   yet to substitute another source of the base release's migrations.
 - Schema definitions are plain arrays keyed by `MigrationDefinitionKeys`; there are no typed definition objects.
 

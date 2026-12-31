@@ -149,4 +149,12 @@ final readonly class FixedRefMigrationFiles extends GitMigrationFiles
     {
         return $path === 'migrations' ? ['Version20991120170000'] : [];
     }
+
+    /**
+     * {@inheritdoc}
+     */
+    public function everywhereAtRef(string $ref, string $path): array
+    {
+        return $this->atRef($ref, $path);
+    }
 }

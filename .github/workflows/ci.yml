@@ -191,6 +191,39 @@ jobs:
           fi
           echo "✅ Coverage generated"
 
+  # FrankenPHP needs a thread-safe PHP: chdir() is per thread there, and child processes do not follow it.
+  test-zts:
+    name: PHP 8.4 thread-safe (ZTS)
+    needs: changes
+    # Light mode: skipped (a skipped non-matrix job reports its own name as success).
+    if: ${{ !cancelled() && needs.changes.outputs.mode != 'light' }}
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+
+      - name: Setup PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.4'
+          extensions: json
+          coverage: none
+          tools: composer:v2
+        env:
+          phpts: zts
+
+      - name: Check that PHP is thread-safe
+        run: |
+          php -r 'exit(PHP_ZTS ? 0 : 1);'
+
+      - name: Install dependencies
+        run: composer install --prefer-dist --no-progress --no-interaction
+
+      # No coverage driver here; the names show which tests ran and which were skipped.
+      - name: Run tests
+        run: composer test -- --no-coverage --testdox --display-skipped
+
   test-dbal:
     name: DBAL ${{ matrix.dbal }} (PHP ${{ matrix.php }}, Symfony ${{ matrix.symfony }})
     needs: changes

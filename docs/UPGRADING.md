@@ -3,6 +3,8 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+  - [`check-versions` fails when git cannot read the repository (new failure possible)](#check-versions-fails-when-git-cannot-read-the-repository-new-failure-possible)
+  - [`check-versions` fails when a migrations directory cannot be compared (new failure possible)](#check-versions-fails-when-a-migrations-directory-cannot-be-compared-new-failure-possible)
 - [To 2.9.1](#to-291)
 - [To 2.9.0](#to-290)
   - [The key-collation gate now checks the own default of the tables too (new failure possible)](#the-key-collation-gate-now-checks-the-own-default-of-the-tables-too-new-failure-possible)
@@ -51,6 +53,56 @@
 - [Upgrading to 1.0.0](#upgrading-to-100)
 
 ## Unreleased
+
+### `check-versions` fails when git cannot read the repository (new failure possible)
+
+`nowo:migrations:check-versions` without `--base` used to exit 0 when git could not read the repository. It now exits
+**2**, with and without `--strict`. The PHPUnit helper `MonotonicMigrationVersionsTrait` used to pass in the same
+cases; the test now ends in error.
+
+**So a pipeline without a readable repository used to pass and now fails.** It was not checking anything before. Read
+the error, which includes git's message, and fix the cause:
+
+| Cause | What to do |
+|-------|------------|
+| The directory has no repository (for example `.git` is not copied into the image) | Run the gate where the checkout is, or mount `.git` too |
+| Only a linked worktree is mounted in the container | Mount the main repository too, at the path written in the worktree's `.git` file |
+| "dubious ownership" | Run as the owner of the files, or `git config --global --add safe.directory <path>` |
+| git is not installed | Install git in the image that runs the gate |
+| The repository has no commit | Make the first commit, or do not run the gate yet |
+
+If the gate cannot have a repository in some environment, do not run it there: remove the step, or skip the test in
+your own code before you call the helper.
+
+Nothing changes when the repository is readable and has no tag: exit 0 with a note (3 with `--strict`). If the note says
+that the clone is shallow, fetch the tags (`git fetch --unshallow --tags`, or `fetch-depth: 0` with
+`actions/checkout`): until then the gate compares nothing.
+
+### `check-versions` fails when a migrations directory cannot be compared (new failure possible)
+
+These cases used to pass without a real comparison, in the command and in the PHPUnit helper:
+
+| Case | Now | What to do |
+|------|-----|------------|
+| Non-ASCII path, symbolic link inside the repository, or absolute path outside the project but inside the repository | compared; **1** if a migration is out of order | Rename the migration (`--fix` if it is not applied anywhere yet) |
+| Directory outside the repository, directly or through a symbolic link | **2** | Run the gate in the repository that holds the migrations, and take the path out here |
+| Directory without read permission, or broken symbolic link in the path | **2** | Fix the permissions or the link |
+| `GIT_DIR` / `GIT_WORK_TREE` that do not match the repository of the project, for example in a hook of a linked worktree | **2** | Run the gate with `env -u GIT_DIR -u GIT_WORK_TREE` |
+| `GIT_DIR` alone, set on purpose for a separate repository, when the project is inside another repository. **This worked in 2.9.1** | **2** | Set `GIT_WORK_TREE` too |
+| `--fix` with an out-of-order migration that the base already has in the directory where the path leads now (a directory merged into another one through a symbolic link) | **2**, nothing renamed | Check by hand what the databases have run |
+| Empty list of directories (`paths: []`) | **2** | List the directories, or remove the step |
+| Directory missing, but the base (latest tag or `--base`) has migrations in it | **2** | See below |
+
+**You moved or removed the directory on purpose?** Give the new path in `nowo_migrations_kit.monotonic_versions.paths`,
+`--path` or the helper's `$paths`, or take the old one out of the list. The gate does not look at a path that is not
+listed. If a branch is older than `--base` and does not have the directory yet, update the branch.
+
+**The project or its migrations directory is a symbolic link, and its target changed since the tag?** The check can fail
+although no migration changed, and `--fix` refuses to rename. Check what the databases have run; then use
+`--base=<commit after the change>` until the next tag.
+
+**Sparse checkout:** a migrations directory that the checkout leaves out is missing in the working tree, so the gate
+exits 2. Add it to the sparse checkout (`git sparse-checkout add <directory>`; `sparse-checkout` in `actions/checkout`).
 
 ## To 2.9.1
 

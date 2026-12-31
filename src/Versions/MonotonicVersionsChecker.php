@@ -10,7 +10,9 @@ use RuntimeException;
 use Throwable;
 
 use function array_column;
+use function array_intersect;
 use function array_unique;
+use function array_values;
 use function basename;
 use function bin2hex;
 use function chgrp;
@@ -31,6 +33,7 @@ use function fwrite;
 use function implode;
 use function in_array;
 use function is_array;
+use function is_dir;
 use function is_file;
 use function link;
 use function random_bytes;
@@ -100,24 +103,43 @@ final readonly class MonotonicVersionsChecker
      * @param list<string>|null $paths null = the configured directories
      * @param string|null $base null = the configured base, else the latest tag
      *
-     * @throws RuntimeException when the base ref cannot be read
+     * @throws RuntimeException when git cannot read the repository or the base ref, or a directory cannot be compared
+     *                          (unreadable, outside the repository, or missing although the base has migrations in it), or
+     *                          there is no directory to check
      *
      * @return list<MonotonicVersionsReport> empty when there is no base (no tag yet)
      */
     public function check(?array $paths = null, ?string $base = null): array
     {
+        $paths ??= $this->paths;
+        if ($paths === []) {
+            throw new RuntimeException('There is no migrations directory to check: the list of paths is empty (--path, nowo_migrations_kit.monotonic_versions.paths or the PHPUnit helper).');
+        }
         $ref = $base ?? $this->base ?? $this->files->latestTag();
         if ($ref === null) {
             return [];
         }
         $reports = [];
-        foreach ($paths ?? $this->paths as $path) {
-            $before    = $this->files->atRef($ref, $path);
-            $now       = $this->files->current($path);
-            $reports[] = new MonotonicVersionsReport($path, $ref, MigrationVersions::max($before), MigrationVersions::added($before, $now), MigrationVersions::violations($before, $now));
+        foreach ($paths as $path) {
+            $before = $this->files->atRef($ref, $path);
+            $now    = $this->files->current($path);
+            if ($before !== [] && !is_dir($this->files->absolute($path))) {
+                throw new RuntimeException(sprintf('The migrations directory "%s" does not exist, but it holds %d migration(s) at %s: nothing can be compared. If it was moved or removed on purpose, use its new path in --path, in nowo_migrations_kit.monotonic_versions.paths or in the PHPUnit helper (or take it out of the list).', $path, count($before), $ref));
+            }
+            $violations = MigrationVersions::violations($before, $now);
+            $released   = $violations === [] ? [] : array_values(array_intersect($violations, $this->files->everywhereAtRef($ref, $path)));
+            $reports[]  = new MonotonicVersionsReport($path, $ref, MigrationVersions::max($before), MigrationVersions::added($before, $now), $violations, $released);
         }
 
         return $reports;
+    }
+
+    /**
+     * Whether the checkout is a shallow clone: then "no tag" may only mean that the tags were not fetched.
+     */
+    public function isShallowClone(): bool
+    {
+        return $this->files->isShallow();
     }
 
     /**
@@ -236,6 +258,9 @@ final readonly class MonotonicVersionsChecker
         foreach ($reports as $report) {
             $map = [];
             $dir = $this->files->absolute($report->path);
+            if ($report->released !== []) {
+                throw new FixFailedException(sprintf('Cannot rename %s in "%s": %s already has it in the directory where this path leads now, so it may be applied somewhere. Nothing was changed. Check by hand what the databases have run.', implode(', ', $report->released), $dir, $report->base));
+            }
             // The same directory spelled differently (`migrations`, `./migrations`, a symlink) is one key (PF-I2).
             $key      = (@realpath($dir) ?: $dir) . '/';
             $existing = $this->files->current($report->path);

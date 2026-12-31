@@ -253,7 +253,7 @@ with a repository variable of the same name (`gh variable set NOWO_CI_PR_MODE -R
   audit`, the whole PHPUnit suite.
 - PHPStan, Code Style Check, Dependency floor (where the repo has it), Git history and the semantic PR title.
 
-Skipped or reduced in light mode in this repo: Code Coverage (both), Igor, the DBAL cells (echo step only) and the other PHP x Symfony cells (echo step only).
+Skipped or reduced in light mode in this repo: Code Coverage (both), Igor, the thread-safe PHP job, the DBAL cells (echo step only) and the other PHP x Symfony cells (echo step only).
 
 The other matrix cells still start and report success after one echo step: a matrix job skipped with a job-level
 `if:` reports its un-expanded name (`PHP ${{ matrix.php }} - …`), so the required contexts `PHP x - Symfony y` would

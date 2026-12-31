@@ -6,6 +6,7 @@ namespace Nowo\MigrationsKitBundle\Test;
 
 use Nowo\MigrationsKitBundle\Versions\GitMigrationFiles;
 use Nowo\MigrationsKitBundle\Versions\MonotonicVersionsChecker;
+use RuntimeException;
 
 use function implode;
 use function sprintf;
@@ -30,9 +31,13 @@ trait MonotonicMigrationVersionsTrait
 {
     /**
      * Fails when a migration added since `$base` (default: the latest tag) sorts before the newest migration of that ref.
-     * Passes (and counts one assertion) when there is no tag yet.
+     * Passes (and counts one assertion) when there is no tag yet. When git cannot read the repository, or a
+     * directory cannot be compared, the exception is not caught, so the test ends in error with the reason: it never
+     * passes nor is skipped.
      *
      * @param list<string> $paths migrations directories, relative to `$projectDir`
+     *
+     * @throws RuntimeException when git cannot read the repository or the base ref, or a directory cannot be compared
      */
     public static function assertMigrationVersionsAreMonotonic(string $projectDir, array $paths = ['migrations'], ?string $base = null): void
     {
