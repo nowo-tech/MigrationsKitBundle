@@ -3,6 +3,7 @@
 ## Table of contents
 
 - [Unreleased](#unreleased)
+- [To 2.9.2](#to-292)
   - [`check-versions` fails when git cannot read the repository (new failure possible)](#check-versions-fails-when-git-cannot-read-the-repository-new-failure-possible)
   - [`check-versions` fails when a migrations directory cannot be compared (new failure possible)](#check-versions-fails-when-a-migrations-directory-cannot-be-compared-new-failure-possible)
 - [To 2.9.1](#to-291)
@@ -53,6 +54,14 @@
 - [Upgrading to 1.0.0](#upgrading-to-100)
 
 ## Unreleased
+
+## To 2.9.2
+
+From **2.9.1**:
+
+```bash
+composer update nowo-tech/migrations-kit-bundle
+```
 
 ### `check-versions` fails when git cannot read the repository (new failure possible)
 

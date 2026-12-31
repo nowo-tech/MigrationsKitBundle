@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Table of contents
 
 - [[Unreleased]](#unreleased)
+- [[2.9.2] - 2026-12-31](#292---2026-12-31)
 - [[2.9.1] - 2026-12-13](#291---2026-12-13)
 - [[2.9.0] - 2026-11-22](#290---2026-11-22)
 - [[2.8.0] - 2026-11-14](#280---2026-11-14)
@@ -50,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - [[1.0.0] - 2026-02-20](#100---2026-02-20)
 
 ## [Unreleased]
+
+## [2.9.2] - 2026-12-31
 
 ### Fixed
 
@@ -102,6 +105,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Documentation
 
 - **Runtime settings (REQ-RUNTIME-004).** `docs/CONFIGURATION.md` documents that no option is DB-capable: every option configures a console CI gate or a container-time connection, so all are env-only. Documentation only; no code, no behaviour change.
+
+[2.9.2]: https://github.com/nowo-tech/MigrationsKitBundle/releases/tag/v2.9.2
 
 ## [2.9.1] - 2026-12-13
 
