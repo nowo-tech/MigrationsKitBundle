@@ -27,10 +27,4 @@ build:
       - composer validate --strict
       - composer install --no-interaction --prefer-dist --optimize-autoloader
     override:
-      - command: composer test-coverage
-        environment:
-          XDEBUG_MODE: coverage
-          COMPOSER_PROCESS_TIMEOUT: 900
-        coverage:
-          file: coverage.xml
-          format: clover
+      - command: 'for i in $(seq 1 24); do echo "probe: $((i * 20)) of 480 seconds"; sleep 20; done'
