@@ -64,9 +64,20 @@ use const DIRECTORY_SEPARATOR;
  */
 readonly class GitMigrationFiles
 {
-    public function __construct(
-        private string $projectDir,
-    ) {
+    /**
+     * Absolute, also for git: with a thread-safe PHP a child process starts in the directory of the process, not in the
+     * one that chdir() has set, which is the one of the file functions.
+     */
+    private string $projectDir;
+
+    /**
+     * @param string $projectDir when it is relative, it starts at the current directory of this moment
+     */
+    public function __construct(string $projectDir)
+    {
+        // A stream wrapper (`scheme://`) and a Windows network path (`\\server`) are absolute too.
+        $current          = preg_match('~^(/|\\\\|[A-Za-z]:|[A-Za-z][A-Za-z0-9+.-]*://)~', $projectDir) === 1 ? false : getcwd();
+        $this->projectDir = $current === false ? $projectDir : rtrim($current, '/') . '/' . $projectDir;
     }
 
     /**
@@ -238,7 +249,7 @@ readonly class GitMigrationFiles
             throw new RuntimeException(sprintf('Git cannot read the working tree in "%s": %s', $this->projectDir, trim($error) !== '' ? trim($error) : 'it has none (a bare repository?)'));
         }
         $root     = $this->normalize($root);
-        $absolute = $this->fromTheFileSystemRoot($this->absolute($path));
+        $absolute = $this->withSlashes($this->absolute($path));
         $real     = $this->real($absolute);
         $now      = $this->inside($real, $root);
         if ($now === null) {
@@ -249,7 +260,7 @@ readonly class GitMigrationFiles
         $places = $this->exists($absolute) || !$this->hasParentSegment($absolute) ? [$now] : [];
         // The project directory may be a link too: git itself starts at the real one.
         $starts  = [$absolute];
-        $project = $this->fromTheFileSystemRoot(rtrim($this->projectDir, '/'));
+        $project = $this->withSlashes(rtrim($this->projectDir, '/'));
         if (str_starts_with($absolute, $project . '/')) {
             $starts[] = $this->real($project) . substr($absolute, strlen($project));
         }
@@ -308,7 +319,7 @@ readonly class GitMigrationFiles
             if (++$links > 40) {
                 return null;
             }
-            $target   = str_replace(DIRECTORY_SEPARATOR, '/', $target);
+            $target   = $this->withSlashes($target);
             $current  = $this->isAbsolute($target) ? '' : $current;
             $segments = [...explode('/', $target), ...$segments];
         }
@@ -369,12 +380,9 @@ readonly class GitMigrationFiles
         return preg_match('~^(/|[A-Za-z]:)~', $path) === 1;
     }
 
-    /**
-     * The same path, with the current directory before it when it is relative (a relative project directory).
-     */
-    private function fromTheFileSystemRoot(string $path): string
+    private function withSlashes(string $path): string
     {
-        return str_replace(DIRECTORY_SEPARATOR, '/', $this->isAbsolute($path) || $path === '' ? $path : getcwd() . '/' . $path);
+        return str_replace(DIRECTORY_SEPARATOR, '/', $path);
     }
 
     private function parent(string $path): string
@@ -410,7 +418,7 @@ readonly class GitMigrationFiles
      */
     private function normalize(string $path): string
     {
-        $path     = str_replace(DIRECTORY_SEPARATOR, '/', $path);
+        $path     = $this->withSlashes($path);
         $segments = [];
         foreach (explode('/', $path) as $segment) {
             if ($segment === '..') {

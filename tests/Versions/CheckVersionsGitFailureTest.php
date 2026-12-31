@@ -15,12 +15,14 @@ use RuntimeException;
 use Symfony\Component\Console\Command\Command;
 use Symfony\Component\Console\Tester\CommandTester;
 
+use function chdir;
 use function chmod;
 use function error_reporting;
 use function escapeshellarg;
 use function exec;
 use function file_get_contents;
 use function file_put_contents;
+use function getcwd;
 use function getenv;
 use function implode;
 use function mkdir;
@@ -243,6 +245,41 @@ final class CheckVersionsGitFailureTest extends TestCase
         $this->expectException(RuntimeException::class);
         $this->expectExceptionMessage(sprintf('Git cannot read the working tree in "%s": it has none (a bare repository?)', $repo));
         self::assertMigrationVersionsAreMonotonic($repo);
+    }
+
+    public function testGitAlwaysGetsAnAbsoluteDirectory(): void
+    {
+        // A child process does not follow chdir() with a thread-safe PHP.
+        $repo = $this->repository();
+        $this->git($repo, 'tag v1.0.0');
+        $this->fakeGit('case "$2" in /*) exec "$REAL" "$@" ;; esac; echo "relative: $2" >&2; exit 128');
+        $this->setGitEnvironment('%s/repo/.git', '%s/repo');
+        file_put_contents($repo . '/migrations/Version20261031000000.php', "<?php\n");
+        $previous = (string) getcwd();
+        /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+        chdir($repo . '/migrations');
+        try {
+            $tester = $this->tester('..');
+            self::assertSame(Command::FAILURE, $tester->execute([]), $tester->getDisplay());
+        } finally {
+            /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+            chdir($previous);
+        }
+    }
+
+    public function testARelativeProjectWithoutACurrentDirectoryFails(): void
+    {
+        mkdir($this->root . '/gone');
+        $previous = (string) getcwd();
+        /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+        chdir($this->root . '/gone');
+        try {
+            exec('rmdir ' . escapeshellarg($this->root . '/gone'));
+            self::assertSame(CheckMigrationVersionsCommand::EXIT_MISCONFIGURED, $this->tester('app')->execute([]));
+        } finally {
+            /* @phpstan-ignore-next-line frankenphp.worker.noChdir (PHPUnit test: a relative project directory depends on the current one; restored in finally) */
+            chdir($previous);
+        }
     }
 
     public function testDescribeThatFailsWithAReachableTagIsAFailure(): void

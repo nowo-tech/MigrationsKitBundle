@@ -78,6 +78,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `check-versions`: a `..` after a symbolic link in the path (`current/../migrations`) is followed like the file system
   does. Before, the base was read from the text of the path, which can be another directory: the gate could reject a
   repository where nothing had changed.
+- `check-versions` and the PHPUnit helper: a relative project directory is resolved in the same way on a thread-safe PHP
+  (FrankenPHP), also after a `chdir()`. It is made absolute once, and the messages show the absolute directory.
 - `check-versions --fix` refuses (exit 2, nothing renamed) to rename a migration that the base already has in the directory
   where the path leads now. `MonotonicVersionsReport::$released` lists these migrations.
 - `check-versions`: a directory whose name starts with `-` or `:` is compared. Before, git took the name for an option or
