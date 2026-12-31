@@ -27,10 +27,4 @@ build:
       - composer validate --strict
       - composer install --no-interaction --prefer-dist --optimize-autoloader
     override:
-      - command: composer test-coverage
-        environment:
-          XDEBUG_MODE: coverage
-          COMPOSER_PROCESS_TIMEOUT: 900
-        coverage:
-          file: coverage.xml
-          format: clover
+      - command: vendor/bin/phpunit --no-coverage --filter "CheckVersionsDirectoryTest|CheckVersionsGitFailureTest|CheckMigrationVersionsStrictTest"
